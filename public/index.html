@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Twiggy Genie</title>
+    <style>
+      :root {
+        --bg: #faf8f5;
+        --card: #fff;
+        --ink: #1d1b18;
+        --mute: #6b655c;
+        --line: #e7e2da;
+        --brand: #e2552b;
+        --ok: #2f7d4f;
+        --warn: #a15c00;
+        --bad: #b3261e;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px/1.45 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 20px;
+        border-bottom: 1px solid var(--line);
+        background: var(--card);
+      }
+      header h1 {
+        font-size: 18px;
+        margin: 0;
+      }
+      header h1 b {
+        color: var(--brand);
+      }
+      header .who {
+        margin-left: auto;
+        color: var(--mute);
+        font-size: 13px;
+      }
+      button {
+        font: inherit;
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 8px;
+        padding: 7px 12px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--brand);
+        border-color: var(--brand);
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      input,
+      select {
+        font: inherit;
+        padding: 7px 9px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        width: 100%;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        color: var(--mute);
+        margin-top: 10px;
+      }
+      .hidden {
+        display: none !important;
+      }
+      #auth {
+        max-width: 420px;
+        margin: 40px auto;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 24px;
+      }
+      #auth .tabs {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .chips label {
+        margin: 0;
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        color: var(--ink);
+      }
+      .chips input {
+        width: auto;
+      }
+      #app {
+        display: grid;
+        grid-template-columns: 1fr 340px;
+        height: calc(100vh - 55px);
+      }
+      #chat {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        border-right: 1px solid var(--line);
+      }
+      #log {
+        flex: 1;
+        overflow: auto;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .msg {
+        max-width: 78%;
+        padding: 9px 13px;
+        border-radius: 12px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .user {
+        align-self: flex-end;
+        background: var(--brand);
+        color: #fff;
+      }
+      .bot {
+        align-self: flex-start;
+        background: var(--card);
+        border: 1px solid var(--line);
+      }
+      .sys {
+        align-self: center;
+        color: var(--mute);
+        font-size: 13px;
+      }
+      details.tool {
+        align-self: flex-start;
+        font:
+          12px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--mute);
+        max-width: 78%;
+      }
+      details.tool summary {
+        cursor: pointer;
+      }
+      details.tool.err summary {
+        color: var(--bad);
+      }
+      details.tool pre {
+        white-space: pre-wrap;
+        max-height: 220px;
+        overflow: auto;
+        background: #f3f0ea;
+        padding: 8px;
+        border-radius: 6px;
+      }
+      .preview {
+        align-self: flex-start;
+        border: 2px solid var(--brand);
+        background: var(--card);
+        border-radius: 12px;
+        padding: 12px 14px;
+        min-width: 280px;
+      }
+      .preview h4 {
+        margin: 0 0 6px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .warn {
+        color: var(--warn);
+        font-size: 13px;
+        margin-top: 6px;
+      }
+      .preview .act {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      form#send {
+        display: flex;
+        gap: 8px;
+        padding: 12px 20px;
+        border-top: 1px solid var(--line);
+        background: var(--card);
+      }
+      aside {
+        overflow: auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .panel {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px;
+      }
+      .panel h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .muted {
+        color: var(--mute);
+        font-size: 13px;
+      }
+      .status {
+        font-weight: 600;
+      }
+      .DELIVERED {
+        color: var(--ok);
+      }
+      .CANCELLED {
+        color: var(--bad);
+      }
+      .chatlink {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin-top: 6px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .chatlink.cur {
+        border-color: var(--brand);
+      }
+      .chatlink small {
+        color: var(--mute);
+      }
+      @media (max-width: 800px) {
+        #app {
+          grid-template-columns: 1fr;
+          height: auto;
+        }
+        #chat {
+          height: 75vh;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><b>Twiggy</b> Genie</h1>
+      <span class="who" id="who"></span>
+      <button id="logout" class="hidden">Log out</button>
+    </header>
+
+    <section id="auth" class="hidden">
+      <div class="tabs">
+        <button id="tabLogin" class="primary">Log in</button><button id="tabSignup">Sign up</button>
+      </div>
+      <form id="authForm">
+        <label>Email <input name="email" type="email" required autocomplete="email" /></label>
+        <label
+          >Password <input name="password" type="password" required minlength="8" autocomplete="current-password"
+        /></label>
+        <div id="signupFields" class="hidden">
+          <label>Name <input name="name" /></label>
+          <label
+            >City
+            <select name="city">
+              <option>Bengaluru</option>
+              <option>Mumbai</option>
+              <option>Delhi</option>
+              <option>Hyderabad</option>
+              <option>Chennai</option>
+              <option>Pune</option>
+            </select></label
+          >
+          <label>Delivery address <input name="address" placeholder="Flat, street, area" /></label>
+          <label
+            >Diet
+            <select name="diet">
+              <option value="veg">Vegetarian</option>
+              <option value="jain">Jain</option>
+              <option value="eggetarian">Eggetarian</option>
+              <option value="nonveg">Non-veg</option>
+            </select></label
+          >
+          <label>Allergens</label>
+          <div class="chips" id="allergenChips"></div>
+          <label>Default budget (₹) <input name="budget" type="number" value="500" min="50" /></label>
+        </div>
+        <p id="authErr" class="warn"></p>
+        <button class="primary" type="submit" id="authSubmit">Log in</button>
+      </form>
+    </section>
+
+    <main id="app" class="hidden">
+      <section id="chat">
+        <div id="log"></div>
+        <form id="send">
+          <button type="button" id="mic" title="Speak">🎤</button>
+          <input id="text" autocomplete="off" placeholder='Try "something spicy under ₹300 in 30 minutes"' />
+          <button class="primary" id="sendBtn">Send</button>
+        </form>
+      </section>
+      <aside>
+        <div class="panel">
+          <h3>Cart</h3>
+          <div id="cart" class="muted">Empty</div>
+        </div>
+        <div class="panel">
+          <h3>Orders</h3>
+          <div id="orders" class="muted">None yet</div>
+        </div>
+        <div class="panel">
+          <h3>Chats</h3>
+          <button id="reset" class="primary">+ New chat</button>
+          <div id="chats"></div>
+        </div>
+        <div class="panel">
+          <h3>Profile</h3>
+          <div id="profile" class="muted"></div>
+          <button id="editProfile" style="margin-top: 8px">Edit profile</button>
+          <form id="profileForm" class="hidden">
+            <label>Name <input name="name" /></label>
+            <label
+              >City
+              <select name="city">
+                <option>Bengaluru</option>
+                <option>Mumbai</option>
+                <option>Delhi</option>
+                <option>Hyderabad</option>
+                <option>Chennai</option>
+                <option>Pune</option>
+              </select></label
+            >
+            <label>Delivery address <input name="address" required /></label>
+            <label
+              >Diet
+              <select name="diet">
+                <option value="veg">Vegetarian</option>
+                <option value="jain">Jain</option>
+                <option value="eggetarian">Eggetarian</option>
+                <option value="nonveg">Non-veg</option>
+              </select></label
+            >
+            <label>Allergens</label>
+            <div class="chips" id="editAllergens"></div>
+            <label>Default budget (₹) <input name="budget" type="number" min="50" required /></label>
+            <p id="profileErr" class="warn"></p>
+            <div class="row">
+              <button class="primary" type="submit">Save</button>
+              <button type="button" id="cancelProfile">Cancel</button>
+            </div>
+          </form>
+          <label class="chips"><input type="checkbox" id="speak" /> Read replies aloud</label>
+        </div>
+      </aside>
+    </main>
+
+    <script>
+      const $ = (s) => document.querySelector(s);
+      const esc = (s) =>
+        String(s ?? '').replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        );
+      // Genie's replies use a little Markdown. Escape everything first (no HTML from the model ever reaches the page),
+      // then turn **bold**, `code` and "- " bullets into HTML; tables become "a · b" lines, headings plain text.
+      const md = (text) =>
+        esc(text)
+          .split('\n')
+          .filter((line) => !/^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(line)) // table separator rows: |---|---|
+          .map((line) =>
+            /^\s*\|.*\|\s*$/.test(line)
+              ? line
+                  .trim()
+                  .slice(1, -1)
+                  .split('|')
+                  .map((c) => c.trim())
+                  .join('  ·  ')
+              : line.replace(/^#{1,6}\s+/, '').replace(/^(\s*)[-*]\s+/, '$1• '),
+          )
+          .join('\n')
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/`([^`]+)`/g, '<code>$1</code>');
+      const api = async (path, opts = {}) => {
+        const r = await fetch(path, {
+          ...opts,
+          headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.message || r.statusText);
+        return j;
+      };
+      // Whisper language name -> speech-synthesis voice. Quality depends on the voices installed on this device.
+      const VOICE_LANG = {
+        english: 'en-IN',
+        hindi: 'hi-IN',
+        tamil: 'ta-IN',
+        telugu: 'te-IN',
+        kannada: 'kn-IN',
+        bengali: 'bn-IN',
+        marathi: 'mr-IN',
+        malayalam: 'ml-IN',
+        gujarati: 'gu-IN',
+        punjabi: 'pa-IN',
+        urdu: 'ur-IN',
+        odia: 'or-IN',
+      };
+      function speak(text, lang) {
+        const u = new SpeechSynthesisUtterance(
+          text.replace(/[*#|`_]/g, ' ').replace(/₹/g, lang === 'en-IN' ? 'rupees ' : '₹'),
+        );
+        u.lang = lang;
+        u.voice =
+          speechSynthesis.getVoices().find((v) => v.lang.replace('_', '-') === lang) ||
+          speechSynthesis.getVoices().find((v) => v.lang.startsWith(lang.slice(0, 2))) ||
+          null;
+        speechSynthesis.speak(u);
+      }
+      const ALLERGENS = ['peanut', 'tree_nut', 'dairy', 'gluten', 'soy', 'egg', 'shellfish'];
+      const allergenChips = () =>
+        ALLERGENS.map((a) => `<label><input type="checkbox" value="${a}"> ${a.replace('_', ' ')}</label>`).join('');
+      $('#allergenChips').innerHTML = allergenChips();
+      $('#editAllergens').innerHTML = allergenChips();
+
+      // ---------- auth ----------
+      let mode = 'login';
+      function setMode(m) {
+        mode = m;
+        $('#signupFields').classList.toggle('hidden', m === 'login');
+        $('#tabLogin').classList.toggle('primary', m === 'login');
+        $('#tabSignup').classList.toggle('primary', m === 'signup');
+        $('#authSubmit').textContent = m === 'login' ? 'Log in' : 'Create account';
+      }
+      $('#tabLogin').onclick = () => setMode('login');
+      $('#tabSignup').onclick = () => setMode('signup');
+      $('#authForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(e.target));
+        if (mode === 'signup')
+          f.allergens = [...document.querySelectorAll('#allergenChips input:checked')].map((x) => x.value);
+        try {
+          await api(`/api/auth/${mode}`, { method: 'POST', body: JSON.stringify(f) });
+          boot();
+        } catch (err) {
+          $('#authErr').textContent = err.message;
+        }
+      };
+      $('#logout').onclick = async () => {
+        await api('/api/auth/logout', { method: 'POST' });
+        location.reload();
+      };
+
+      // ---------- side panels ----------
+      async function refreshCart() {
+        const c = await api('/api/cart');
+        $('#cart').innerHTML = c.items.length
+          ? `<div><b>${esc(c.restaurant.name)}</b></div>` +
+            c.items
+              .map(
+                (i) =>
+                  `<div class="row"><span>${i.quantity} × ${esc(i.name)}</span><span>₹${i.line_total}</span></div>`,
+              )
+              .join('') +
+            `<hr><div class="row"><b>Total</b><b>₹${c.total}</b></div><div class="muted">ETA ${c.eta_minutes} min${c.over_budget ? ` · <span class="warn">over your ₹${c.budget} budget</span>` : ''}</div>`
+          : 'Empty';
+      }
+      async function refreshOrders() {
+        const os = await api('/api/orders');
+        $('#orders').innerHTML = os.length
+          ? os
+              .slice(0, 5)
+              .map(
+                (o) =>
+                  `<div class="row"><span>#${o.order_id} ${esc(o.restaurant.name)} · ₹${o.total}</span><span class="status ${o.status}">${o.status.replaceAll('_', ' ')}</span></div>`,
+              )
+              .join('')
+          : 'None yet';
+      }
+      let profile = null;
+      async function refreshProfile() {
+        const p = (profile = await api('/api/me'));
+        $('#who').textContent = `${p.name || p.email} · ${p.city}`;
+        $('#profile').innerHTML =
+          `${esc(p.diet)} · allergens: ${esc(p.allergens.join(', ') || 'none')} · budget ₹${p.budget}<br>${esc(p.address)}`;
+      }
+
+      // Edit profile (M1): the same validation as signup runs on the server (PATCH /api/me).
+      const showProfileForm = (show) => {
+        $('#profileForm').classList.toggle('hidden', !show);
+        $('#editProfile').classList.toggle('hidden', show);
+        $('#profileErr').textContent = '';
+      };
+      $('#editProfile').onclick = () => {
+        const f = $('#profileForm');
+        for (const k of ['name', 'city', 'address', 'diet', 'budget']) f.elements[k].value = profile[k] ?? '';
+        for (const box of $('#editAllergens').querySelectorAll('input'))
+          box.checked = profile.allergens.includes(box.value);
+        showProfileForm(true);
+      };
+      $('#cancelProfile').onclick = () => showProfileForm(false);
+      $('#profileForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const body = Object.fromEntries(new FormData(e.target));
+        body.allergens = [...$('#editAllergens').querySelectorAll('input:checked')].map((x) => x.value);
+        body.budget = Number(body.budget);
+        try {
+          await api('/api/me', { method: 'PATCH', body: JSON.stringify(body) });
+          showProfileForm(false);
+          await refreshProfile();
+          refreshCart(); // a new city or diet can make cart items unavailable
+          add('sys', 'Profile updated. Genie will use it from your next message.');
+        } catch (err) {
+          $('#profileErr').textContent = err.message;
+        }
+      };
+
+      // ---------- chat ----------
+      const log = $('#log');
+      const add = (cls, html) => {
+        const d = document.createElement('div');
+        d.className = cls;
+        d.innerHTML = html;
+        log.append(d);
+        log.scrollTop = log.scrollHeight;
+        return d;
+      };
+
+      const GREETING =
+        "Hi! I'm Genie. Tell me what you feel like eating: a dish, a cuisine, a budget, how fast you need it.";
+      const toolTrace = (name, args) =>
+        add(
+          'tool',
+          `<details class="tool"><summary>⚙ ${esc(name)}(${esc(JSON.stringify(args))})</summary><pre>…</pre></details>`,
+        ).firstChild;
+      function toolResult(t, ok, result) {
+        t.classList.toggle('err', !ok);
+        t.querySelector('summary').textContent += ok ? ' ✓' : ' ✗ ' + (result.error || '');
+        t.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+      }
+
+      // Saved chats: the open chat is restored on load; past chats can be reopened and continued.
+      let currentChatId = null;
+      function renderHistory(h) {
+        currentChatId = h.id;
+        log.innerHTML = '';
+        if (!h.items.length) add('msg bot', GREETING);
+        for (const it of h.items) {
+          if (it.type === 'user') add('msg user', esc(it.text));
+          else if (it.type === 'bot') add('msg bot', md(it.text));
+          else if (it.type === 'tool') toolResult(toolTrace(it.name, it.args), it.ok, it.result);
+          else if (it.type === 'preview') previewCard(it.preview);
+        }
+      }
+      async function refreshChats() {
+        const cs = await api('/api/chats');
+        $('#chats').innerHTML = cs.length ? '' : '<p class="muted">No past chats yet</p>';
+        for (const c of cs) {
+          const b = document.createElement('button');
+          b.className = 'chatlink' + (c.id === currentChatId ? ' cur' : '');
+          b.innerHTML = `${esc(c.title)}<br><small>${new Date(c.updated_at).toLocaleString()}</small>`;
+          b.onclick = async () => {
+            if (!busy) {
+              renderHistory(await api(`/api/chats/${c.id}/open`, { method: 'POST' }));
+              refreshChats();
+            }
+          };
+          $('#chats').append(b);
+        }
+      }
+
+      function previewCard(p) {
+        const d = add(
+          'preview',
+          `<h4>Confirm order · ${esc(p.restaurant.name)}</h4>` +
+            p.items
+              .map(
+                (i) =>
+                  `<div class="row"><span>${i.quantity} × ${esc(i.name)}</span><span>₹${i.line_total}</span></div>`,
+              )
+              .join('') +
+            `<hr><div class="row"><b>Total</b><b>₹${p.total}</b></div><div class="muted">ETA ~${p.eta_minutes} min · to ${esc(p.deliver_to)}</div>` +
+            p.warnings.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('') +
+            `<div class="act"><button class="primary">Yes, place it</button><button>Not yet</button></div>`,
+        );
+        const [yes, no] = d.querySelectorAll('button');
+        yes.onclick = () => send('yes');
+        no.onclick = () => send('no, not yet');
+      }
+
+      let busy = false;
+      async function send(text, lang) {
+        if (busy || !text.trim()) return;
+        busy = true;
+        $('#sendBtn').disabled = true;
+        add('msg user', esc(text));
+        let bot = null,
+          full = '';
+        const tools = {};
+        try {
+          const r = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: text }),
+          });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.statusText);
+          const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+          let buf = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += value;
+            let i;
+            while ((i = buf.indexOf('\n\n')) >= 0) {
+              const line = buf.slice(0, i);
+              buf = buf.slice(i + 2);
+              if (!line.startsWith('data: ')) continue;
+              const ev = JSON.parse(line.slice(6));
+              if (ev.type === 'text') {
+                bot ??= add('msg bot', '');
+                full += ev.delta;
+                bot.innerHTML = md(full);
+                log.scrollTop = log.scrollHeight;
+              } else if (ev.type === 'tool_call') {
+                bot = null;
+                full = '';
+                tools[ev.id] = toolTrace(ev.name, ev.args);
+              } else if (ev.type === 'tool_result') {
+                if (tools[ev.id]) toolResult(tools[ev.id], ev.ok, ev.result);
+                if (/cart|order/.test(ev.name)) {
+                  refreshCart();
+                  refreshOrders();
+                }
+              } else if (ev.type === 'preview') previewCard(ev.preview);
+              else if (ev.type === 'done')
+                add(
+                  'sys',
+                  `${ev.stats.without_llm ? 'answered from your account, no AI needed · ' : ''}${ev.stats.tool_calls} tool calls · ${(ev.stats.latency_ms / 1000).toFixed(1)}s`,
+                );
+              else if (ev.type === 'error') add('msg bot', `⚠ ${esc(ev.message)}`);
+              else if (ev.type === 'status') add('sys', esc(ev.message));
+            }
+          }
+          if (full && $('#speak').checked) speak(full, VOICE_LANG[lang] || 'en-IN');
+        } catch (e) {
+          add('msg bot', `⚠ ${esc(e.message)}`);
+        }
+        busy = false;
+        $('#sendBtn').disabled = false;
+        $('#text').focus();
+        refreshChats();
+      }
+      $('#send').onsubmit = (e) => {
+        e.preventDefault();
+        const t = $('#text').value;
+        $('#text').value = '';
+        send(t);
+      };
+      $('#reset').onclick = async () => {
+        if (busy) return;
+        await api('/api/chat/reset', { method: 'POST' });
+        renderHistory(await api('/api/chat/history'));
+        refreshChats();
+      };
+
+      // Voice in: record in the browser, transcribe on the server with Whisper (any language, auto-detected).
+      // Click the mic to start, click again to stop (auto-stops after 30 s).
+      let rec = null;
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) $('#mic').classList.add('hidden');
+      else
+        $('#mic').onclick = async () => {
+          if (rec) return rec.stop();
+          let stream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } catch {
+            return add('sys', 'Microphone permission was denied.');
+          }
+          const chunks = [];
+          rec = new MediaRecorder(stream);
+          rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+          rec.onstop = async () => {
+            stream.getTracks().forEach((t) => t.stop());
+            rec = null;
+            $('#mic').textContent = '…';
+            $('#mic').disabled = true;
+            const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' });
+            try {
+              const r = await fetch('/api/transcribe', {
+                method: 'POST',
+                headers: { 'content-type': blob.type },
+                body: blob,
+              });
+              const j = await r.json();
+              if (!r.ok) throw new Error(j.message || r.statusText);
+              j.text ? send(j.text, j.language) : add('sys', "Didn't catch that, try again.");
+            } catch (e) {
+              add('msg bot', `⚠ ${esc(e.message)}`);
+            }
+            $('#mic').textContent = '🎤';
+            $('#mic').disabled = false;
+          };
+          rec.start();
+          $('#mic').textContent = '⏹';
+          setTimeout(() => rec?.state === 'recording' && rec.stop(), 30_000);
+        };
+
+      // Live order updates pushed from the simulator (SSE).
+      function listen() {
+        const es = new EventSource('/api/events');
+        es.onmessage = (e) => {
+          const o = JSON.parse(e.data);
+          add(
+            'sys',
+            `📦 Order #${o.order_id} from ${esc(o.restaurant.name)}: <b class="status ${o.status}">${o.status.replaceAll('_', ' ')}</b>${o.minutes_remaining ? ` · ~${o.minutes_remaining} min left` : ''}`,
+          );
+          refreshOrders();
+        };
+      }
+
+      async function boot() {
+        try {
+          await refreshProfile();
+        } catch {
+          $('#auth').classList.remove('hidden');
+          return;
+        }
+        $('#auth').classList.add('hidden');
+        $('#app').classList.remove('hidden');
+        $('#logout').classList.remove('hidden');
+        refreshCart();
+        refreshOrders();
+        listen();
+        renderHistory(await api('/api/chat/history'));
+        refreshChats();
+        $('#text').focus();
+      }
+      boot();
+    </script>
+  </body>
+</html>
