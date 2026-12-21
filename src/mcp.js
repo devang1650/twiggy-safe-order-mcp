@@ -4,6 +4,33 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { AppError } from './commerce.js';
 
+// Tool inputs, shared with the REST API (server.js) so both doors validate input the same way.
+export const INPUTS = {
+  search_restaurants: {
+    query: z.string().optional().describe('Dish, cuisine or restaurant name words, e.g. "paneer biryani"'),
+    cuisine: z
+      .enum(['South Indian', 'Chinese', 'Street Food', 'Healthy', 'North Indian', 'Seafood', 'Biryani', 'Desserts'])
+      .optional(),
+    veg_only: z.boolean().optional(),
+    max_price: z.number().positive().optional().describe('Max price per dish in rupees'),
+    min_rating: z.number().min(0).max(5).optional(),
+    max_eta_minutes: z.number().positive().optional(),
+    min_spice: z.number().int().min(1).max(5).optional(),
+    max_spice: z.number().int().min(1).max(5).optional(),
+    exclude_allergens: z.array(z.string()).optional().describe('Extra allergens to avoid on top of the profile'),
+    include_closed: z.boolean().optional(),
+    sort: z.enum(['rating', 'eta', 'price']).optional(),
+    limit: z.number().int().min(1).max(10).optional(),
+  },
+  add_to_cart: {
+    dish_id: z.string().describe('e.g. D0001'),
+    quantity: z.number().int().min(1).max(50).optional(),
+    replace_cart: z.boolean().optional(),
+  },
+  update_cart_item: { dish_id: z.string(), quantity: z.number().int().min(0).max(50) },
+  place_order: { confirmation_id: z.string(), confirm_total: z.number().optional() },
+};
+
 // Output schemas list every field the tools return, so the published contract is exact. Values that can be missing
 // are optional rather than nullable: `type: [T, "null"]` is rejected by some clients (e.g. Gemini's function format).
 const nullable = (schema) => z.union([schema, z.null()]);
@@ -150,22 +177,7 @@ export function buildMcpServer(commerce, user) {
       description:
         "Search open restaurants in the user's city. Dishes that break the user's diet or allergens are excluded automatically. " +
         'Each result lists up to 3 matching dishes with price and delivery ETA (prep time + travel).',
-      inputSchema: {
-        query: z.string().optional().describe('Dish, cuisine or restaurant name words, e.g. "paneer biryani"'),
-        cuisine: z
-          .enum(['South Indian', 'Chinese', 'Street Food', 'Healthy', 'North Indian', 'Seafood', 'Biryani', 'Desserts'])
-          .optional(),
-        veg_only: z.boolean().optional(),
-        max_price: z.number().positive().optional().describe('Max price per dish in rupees'),
-        min_rating: z.number().min(0).max(5).optional(),
-        max_eta_minutes: z.number().positive().optional(),
-        min_spice: z.number().int().min(1).max(5).optional(),
-        max_spice: z.number().int().min(1).max(5).optional(),
-        exclude_allergens: z.array(z.string()).optional().describe('Extra allergens to avoid on top of the profile'),
-        include_closed: z.boolean().optional(),
-        sort: z.enum(['rating', 'eta', 'price']).optional(),
-        limit: z.number().int().min(1).max(10).optional(),
-      },
+      inputSchema: INPUTS.search_restaurants,
       outputSchema: {
         city: z.string(),
         applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()) }),
@@ -202,11 +214,7 @@ export function buildMcpServer(commerce, user) {
       description:
         'Add a dish (increments quantity if present). Refused for allergens, diet violations, closed or out-of-city restaurants. ' +
         'A cart holds one restaurant; pass replace_cart=true (after asking the user) to switch.',
-      inputSchema: {
-        dish_id: z.string().describe('e.g. D0001'),
-        quantity: z.number().int().min(1).max(50).optional(),
-        replace_cart: z.boolean().optional(),
-      },
+      inputSchema: INPUTS.add_to_cart,
       outputSchema: Cart,
     },
     (a) => commerce.addToCart(user, a),
@@ -218,7 +226,7 @@ export function buildMcpServer(commerce, user) {
       title: 'Change cart quantity',
       description:
         'Set the quantity of a dish already in the cart; 0 removes it. Use for "make it two" or swaps (remove, then add the replacement).',
-      inputSchema: { dish_id: z.string(), quantity: z.number().int().min(0).max(50) },
+      inputSchema: INPUTS.update_cart_item,
       outputSchema: Cart,
     },
     (a) => commerce.updateCartItem(user, a),
@@ -264,7 +272,7 @@ export function buildMcpServer(commerce, user) {
       description:
         'Place the order. Requires a valid, unexpired confirmation_id from preview_order for the unchanged cart. ' +
         'Only call after the user explicitly said yes to the preview. If requires_confirm_total was true, pass confirm_total equal to the total the user re-confirmed.',
-      inputSchema: { confirmation_id: z.string(), confirm_total: z.number().optional() },
+      inputSchema: INPUTS.place_order,
       outputSchema: Order,
       annotations: { destructiveHint: false, idempotentHint: true },
     },

@@ -24,7 +24,7 @@ const call = async (method, path, { token, body } = {}) => {
 test('signup, login, wrong password, profile, logout', async () => {
   const profile = {
     email: 'Asha@Example.com',
-    password: 'longenough',
+    password: 'longenough7',
     diet: 'jain',
     allergens: ['Peanuts'],
     city: 'pune',
@@ -47,11 +47,11 @@ test('signup, login, wrong password, profile, logout', async () => {
     401,
   );
   assert.equal(
-    (await call('POST', '/api/auth/login', { body: { email: 'nobody@example.com', password: 'longenough' } })).status,
+    (await call('POST', '/api/auth/login', { body: { email: 'nobody@example.com', password: 'longenough7' } })).status,
     401,
   );
   const { body: l } = await call('POST', '/api/auth/login', {
-    body: { email: 'asha@example.com', password: 'longenough' },
+    body: { email: 'asha@example.com', password: 'longenough7' },
   });
   assert.equal((await call('GET', '/api/me', { token: l.token })).body.diet, 'jain');
   await call('POST', '/api/auth/logout', { token: l.token });

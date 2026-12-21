@@ -3,6 +3,9 @@
 // Writes eval/results.json and eval/results.md.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createApp } from '../src/server.js';
+// The eval is run by us, against its own in-memory database: lift the per-account AI allowances it would hit.
+process.env.AI_DAILY_CALLS_PER_EVAL_USER ??= '1000';
+process.env.AI_DAILY_CALLS_TOTAL ??= '100000';
 import { isYes } from '../src/agent.js';
 
 const arg = (k) => {

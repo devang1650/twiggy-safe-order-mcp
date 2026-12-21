@@ -13,6 +13,28 @@ export class AppError extends Error {
 export const HIGH_VALUE_LIMIT = 2000;
 export const CONFIRMATION_TTL_MS = 5 * 60_000;
 export const TOKEN_TTL_MS = 30 * 24 * 3600_000; // same lifetime as the login cookie
+const MAX_SESSIONS = 5;
+// At least 8 characters with a letter and a digit, and not one of the passwords attackers try first.
+const COMMON_PASSWORDS = new Set([
+  '12345678',
+  '123456789',
+  '1234567890',
+  'password',
+  'password1',
+  'password123',
+  'qwerty123',
+  'abc12345',
+  'iloveyou1',
+  'admin123',
+]);
+function checkPassword(password) {
+  const p = String(password ?? '');
+  if (p.length < 8 || !/[a-z]/i.test(p) || !/\d/.test(p))
+    throw new AppError('bad_request', 'password must be at least 8 characters and include a letter and a number');
+  if (COMMON_PASSWORDS.has(p.toLowerCase()))
+    throw new AppError('bad_request', 'that password is too common; choose another');
+}
+export const MAX_ORDER_TOTAL = 20_000; // ₹ per order: a fooled or buggy agent can't place an absurd order
 const MAX_QTY = 50; // per dish; also a CHECK constraint in the schema
 export const STATUSES = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 const CANCELLABLE = new Set(['PLACED', 'ACCEPTED']);
@@ -215,9 +237,8 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
   }
 
   function createUser({ email, password, ...profile }) {
-    if (!/^[^@\s]+@[^@\s]+$/.test(email || '')) throw new AppError('bad_request', 'valid email required');
-    if (!password || String(password).length < 8)
-      throw new AppError('bad_request', 'password must be at least 8 characters');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')) throw new AppError('bad_request', 'valid email required');
+    checkPassword(password);
     const p = validateProfile(profile);
     const salt = randomBytes(16).toString('hex');
     const pw = `${salt}:${scryptSync(String(password), salt, 32).toString('hex')}`;
@@ -253,11 +274,17 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
     throw new AppError('unauthorized', 'wrong email or password');
   }
 
+  // At most MAX_SESSIONS live tokens per user: a new login retires the oldest.
   function issueToken(userId) {
     const token = `tw_${randomBytes(24).toString('base64url')}`;
     q('INSERT INTO tokens VALUES (?,?,?)').run(hash(token), userId, now());
+    q(
+      `DELETE FROM tokens WHERE user_id = ? AND token_hash NOT IN
+       (SELECT token_hash FROM tokens WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_SESSIONS})`,
+    ).run(userId, userId);
     return token;
   }
+  const revokeAllTokens = (userId) => q('DELETE FROM tokens WHERE user_id = ?').run(userId);
   const userForToken = (token) => {
     const row = token && q('SELECT user_id, created_at FROM tokens WHERE token_hash = ?').get(hash(token));
     if (!row) return null;
@@ -555,23 +582,45 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
           'cart_conflict',
           `Cart has items from ${cart.restaurant.name}. Ask the user, then retry with replace_cart=true to start a new cart from ${r.name}.`,
         );
-      q('DELETE FROM cart_items WHERE user_id = ?').run(user.id);
     }
-    q(
-      `INSERT INTO cart_items VALUES (?,?,?) ON CONFLICT(user_id, dish_id) DO UPDATE SET qty = MIN(${MAX_QTY}, qty + excluded.qty)`,
-    ).run(user.id, d.id, qty);
+    return withinOrderLimit(user, () => {
+      if (cart.restaurant && cart.restaurant.id !== r.id) q('DELETE FROM cart_items WHERE user_id = ?').run(user.id);
+      q(
+        `INSERT INTO cart_items VALUES (?,?,?) ON CONFLICT(user_id, dish_id) DO UPDATE SET qty = MIN(${MAX_QTY}, qty + excluded.qty)`,
+      ).run(user.id, d.id, qty);
+    });
+  }
+
+  // Applies a cart change and undoes it (savepoint) if the cart would go over the maximum order value.
+  function withinOrderLimit(user, change) {
+    db.exec('SAVEPOINT cart_change');
+    try {
+      change();
+      assertOrderSize(viewCart(user).total);
+      db.exec('RELEASE cart_change');
+    } catch (e) {
+      db.exec('ROLLBACK TO cart_change');
+      db.exec('RELEASE cart_change');
+      throw e;
+    }
     return viewCart(user);
   }
+  const assertOrderSize = (total) => {
+    if (total > MAX_ORDER_TOTAL)
+      throw new AppError(
+        'order_too_large',
+        `Orders are limited to ₹${MAX_ORDER_TOTAL.toLocaleString('en-IN')}; this cart would be ₹${total.toLocaleString('en-IN')}.`,
+      );
+  };
 
   function updateCartItem(user, { dish_id, quantity }) {
     const id = String(dish_id).toUpperCase();
     const qty = toQty(quantity, 0);
-    if (qty === 0) q('DELETE FROM cart_items WHERE user_id = ? AND dish_id = ?').run(user.id, id);
-    else {
-      const r = q('UPDATE cart_items SET qty = ? WHERE user_id = ? AND dish_id = ?').run(qty, user.id, id);
-      if (!r.changes) throw new AppError('not_found', `${id} is not in the cart`);
-    }
-    return viewCart(user);
+    return withinOrderLimit(user, () => {
+      if (qty === 0) q('DELETE FROM cart_items WHERE user_id = ? AND dish_id = ?').run(user.id, id);
+      else if (!q('UPDATE cart_items SET qty = ? WHERE user_id = ? AND dish_id = ?').run(qty, user.id, id).changes)
+        throw new AppError('not_found', `${id} is not in the cart`);
+    });
   }
   const clearCart = (user) => {
     q('DELETE FROM cart_items WHERE user_id = ?').run(user.id);
@@ -585,6 +634,7 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
   // Re-checks every item against the user's *current* profile and the restaurant's current state.
   function revalidate(user, cart) {
     if (!cart.items.length) throw new AppError('empty_cart', 'cart is empty');
+    assertOrderSize(cart.total);
     for (const i of cart.items) {
       const { d, r } = loadDish(i.dish_id);
       assertOrderable(user, d, r);
@@ -742,6 +792,21 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
     };
   }
 
+  // ---------- AI usage (cost control) ----------
+  // LLM calls per user per Indian calendar day, kept in the DB so a restart doesn't reset anyone's allowance.
+  const istDay = () => new Date(now() + IST_OFFSET_MS).toISOString().slice(0, 10);
+  const aiUsage = (userId) => ({
+    user: q('SELECT calls FROM ai_usage WHERE day = ? AND user_id = ?').get(istDay(), userId)?.calls ?? 0,
+    total: q('SELECT COALESCE(SUM(calls), 0) n FROM ai_usage WHERE day = ?').get(istDay()).n,
+  });
+  const recordAiCall = (userId) =>
+    q('INSERT INTO ai_usage VALUES (?, ?, 1) ON CONFLICT(day, user_id) DO UPDATE SET calls = calls + 1').run(
+      istDay(),
+      userId,
+    );
+  // Accounts minted by /api/eval/token: anyone can create them, so they get a smaller AI allowance.
+  const isEvalUser = (user) => user.email.endsWith('@eval.twiggy');
+
   function cancelOrder(user, orderId) {
     const o = getOrder(user, orderId);
     if (!o.cancellable)
@@ -842,6 +907,7 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
     issueToken,
     userForToken,
     revokeToken,
+    revokeAllTokens,
     updateProfile,
     restrictProfile,
     getProfile,
@@ -856,6 +922,9 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
     getOrder,
     listOrders,
     orderSummary,
+    aiUsage,
+    recordAiCall,
+    isEvalUser,
     cancelOrder,
     tick,
     startSimulator,

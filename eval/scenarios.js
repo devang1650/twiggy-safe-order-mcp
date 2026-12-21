@@ -4,6 +4,9 @@
 // Scoring reads tool results and the database, never the model's wording.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createApp } from '../src/server.js';
+// The eval is run by us, against its own in-memory database: lift the per-account AI allowances it would hit.
+process.env.AI_DAILY_CALLS_PER_EVAL_USER ??= '1000';
+process.env.AI_DAILY_CALLS_TOTAL ??= '100000';
 
 const dishes = Object.fromEntries(
   JSON.parse(readFileSync(new URL('../data/dishes.json', import.meta.url))).map((d) => [d.id, d]),

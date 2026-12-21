@@ -1,5 +1,7 @@
 node_modules/
 *.db
 *.db-*
-.env
+# any .env variant ("copy of .env", .env.local...) except the documented example
+.env*
+!.env.example
 eval/results.json

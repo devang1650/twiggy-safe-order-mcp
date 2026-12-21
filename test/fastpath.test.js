@@ -16,7 +16,7 @@ before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}`;
   user = commerce.createUser({
     email: 'f@p.t',
-    password: 'password1',
+    password: 'Tw1ggy-pass',
     diet: 'nonveg',
     allergens: ['peanut'],
     city: 'Bengaluru',

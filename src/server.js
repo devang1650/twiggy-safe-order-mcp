@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { makeCommerce, AppError } from './commerce.js';
-import { mcpHandler } from './mcp.js';
+import { z } from 'zod';
+import { mcpHandler, INPUTS } from './mcp.js';
 import { Genie, transcribe, friendlyError } from './agent.js';
 
 const STATUS = {
@@ -20,6 +21,7 @@ const STATUS = {
   invalid_confirmation: 422,
   confirmation_expired: 422,
   cannot_loosen: 403,
+  order_too_large: 422,
   total_ack_required: 422,
   not_cancellable: 409,
 };
@@ -43,12 +45,39 @@ function rateLimit(max, windowMs) {
   };
 }
 
+// REST input is checked against the same zod schemas as the MCP tools: a wrong type is a 400, never a crash.
+// Unknown fields are dropped.
+function parse(shape, data) {
+  const r = z.object(shape).safeParse(data ?? {});
+  if (r.success) return r.data;
+  const why = r.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ');
+  throw new AppError('bad_request', `Invalid input (${why})`.slice(0, 300));
+}
+
 export function createApp({ dbPath, simulator = true } = {}) {
   const commerce = makeCommerce(openDb(dbPath));
   if (simulator) commerce.startSimulator();
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1); // real client IP behind Render/Railway's proxy
+  // Security headers on every response. The page's script and styles are inline, hence 'unsafe-inline' there;
+  // everything else is limited to this origin. frame-ancestors 'none' + X-Frame-Options stop clickjacking.
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy':
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+        "connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      'X-Frame-Options': 'DENY',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
+      ...(req.secure && { 'Strict-Transport-Security': 'max-age=15552000; includeSubDomains' }),
+    });
+    next();
+  });
+  // Behind a hosting proxy, trust its X-Forwarded-* headers: real client IP for rate limits, HTTPS for the Secure cookie.
+  // Render and Railway set RENDER / RAILWAY_ENVIRONMENT themselves, so this works even if NODE_ENV is forgotten.
+  const { NODE_ENV, RENDER, RAILWAY_ENVIRONMENT, TRUST_PROXY } = process.env;
+  if (NODE_ENV === 'production' || RENDER || RAILWAY_ENVIRONMENT || TRUST_PROXY) app.set('trust proxy', 1);
   const authLimit = rateLimit(10, 60_000); // signup/login: 10 a minute per IP
   const chatLimit = rateLimit(30, 60_000); // each chat message costs LLM tokens
   app.use(express.json({ limit: '100kb' }));
@@ -71,22 +100,25 @@ export function createApp({ dbPath, simulator = true } = {}) {
       res.status(STATUS[e.code] || 400).json({ error: e.code, message: e.message });
     }
   };
-  const session = (res, user) => {
+  // Secure whenever the request came over HTTPS (behind a proxy too, via trust proxy), not only if NODE_ENV is set.
+  const session = (req, res, user) => {
     const token = commerce.issueToken(user.id);
-    res.set(
-      'Set-Cookie',
-      `tw=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`,
-    );
+    const secure = req.secure || process.env.NODE_ENV === 'production';
+    res.set('Set-Cookie', `tw=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure ? '; Secure' : ''}`);
     return { token, user: commerce.publicUser(user) };
   };
 
   // ---- auth & profile (M1) ----
   app.post('/api/auth/signup', authLimit, (req, res) =>
-    h(() => session(res, commerce.createUser(req.body || {})))(req, res),
+    h(() => session(req, res, commerce.createUser(req.body || {})))(req, res),
   );
   app.post('/api/auth/login', authLimit, (req, res) =>
-    h(() => session(res, commerce.login(req.body?.email, req.body?.password)))(req, res),
+    h(() => session(req, res, commerce.login(req.body?.email, req.body?.password)))(req, res),
   );
+  app.post('/api/auth/logout-all', auth, (req, res) => {
+    commerce.revokeAllTokens(req.user.id); // "log out everywhere": every device and MCP client
+    res.set('Set-Cookie', 'tw=; Path=/; Max-Age=0').json({ ok: true });
+  });
   app.post('/api/auth/logout', auth, (req, res) => {
     commerce.revokeToken(tokenOf(req));
     res.set('Set-Cookie', 'tw=; Path=/; Max-Age=0').json({ ok: true });
@@ -117,23 +149,28 @@ export function createApp({ dbPath, simulator = true } = {}) {
   );
 
   // ---- commerce REST (M2) ----
+  // Query strings are text: convert, then let the schema reject anything that isn't a valid number or boolean.
   const num = (v) => (v === undefined ? undefined : Number(v));
+  const bool = (v) => (v === undefined ? undefined : v === 'true' ? true : v === 'false' ? false : v);
   app.get(
     '/api/restaurants',
     auth,
     h((req) =>
-      commerce.searchRestaurants(req.user, {
-        ...req.query,
-        veg_only: req.query.veg_only === 'true',
-        include_closed: req.query.include_closed === 'true',
-        max_price: num(req.query.max_price),
-        min_rating: num(req.query.min_rating),
-        max_eta_minutes: num(req.query.max_eta_minutes),
-        min_spice: num(req.query.min_spice),
-        max_spice: num(req.query.max_spice),
-        limit: num(req.query.limit),
-        exclude_allergens: req.query.exclude_allergens?.split(','),
-      }),
+      commerce.searchRestaurants(
+        req.user,
+        parse(INPUTS.search_restaurants, {
+          ...req.query,
+          veg_only: bool(req.query.veg_only),
+          include_closed: bool(req.query.include_closed),
+          max_price: num(req.query.max_price),
+          min_rating: num(req.query.min_rating),
+          max_eta_minutes: num(req.query.max_eta_minutes),
+          min_spice: num(req.query.min_spice),
+          max_spice: num(req.query.max_spice),
+          limit: num(req.query.limit),
+          exclude_allergens: req.query.exclude_allergens?.split?.(','),
+        }),
+      ),
     ),
   );
   app.get(
@@ -149,12 +186,17 @@ export function createApp({ dbPath, simulator = true } = {}) {
   app.post(
     '/api/cart/items',
     auth,
-    h((req) => commerce.addToCart(req.user, req.body || {})),
+    h((req) => commerce.addToCart(req.user, parse(INPUTS.add_to_cart, req.body))),
   );
   app.patch(
     '/api/cart/items/:dishId',
     auth,
-    h((req) => commerce.updateCartItem(req.user, { dish_id: req.params.dishId, quantity: Number(req.body?.quantity) })),
+    h((req) =>
+      commerce.updateCartItem(
+        req.user,
+        parse(INPUTS.update_cart_item, { dish_id: req.params.dishId, quantity: req.body?.quantity }),
+      ),
+    ),
   );
   app.delete(
     '/api/cart',
@@ -169,7 +211,7 @@ export function createApp({ dbPath, simulator = true } = {}) {
   app.post(
     '/api/orders',
     auth,
-    h((req) => commerce.placeOrder(req.user, req.body || {})),
+    h((req) => commerce.placeOrder(req.user, parse(INPUTS.place_order, req.body))),
   );
   app.get(
     '/api/orders',
@@ -188,7 +230,17 @@ export function createApp({ dbPath, simulator = true } = {}) {
   );
 
   // Live order status (G3), pushed over SSE.
+  // At most 3 live streams per user (a new one closes the oldest) and 1,000 overall: open connections cost sockets.
+  const streams = new Map(); // userId -> [res]
+  let openStreams = 0;
   app.get('/api/events', auth, (req, res) => {
+    if (openStreams >= 1000)
+      return res.status(503).json({ error: 'busy', message: 'Too many live connections; try again soon.' });
+    const mine = streams.get(req.user.id) ?? [];
+    if (mine.length >= 3) mine.shift().end();
+    mine.push(res);
+    streams.set(req.user.id, mine);
+    openStreams++;
     res
       .set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       .flushHeaders();
@@ -198,6 +250,10 @@ export function createApp({ dbPath, simulator = true } = {}) {
     req.on('close', () => {
       commerce.events.off('order', on);
       clearInterval(ping);
+      openStreams--;
+      const list = streams.get(req.user.id) ?? [];
+      if (list.includes(res)) list.splice(list.indexOf(res), 1);
+      if (!list.length) streams.delete(req.user.id);
     });
   });
 
@@ -264,6 +320,22 @@ export function createApp({ dbPath, simulator = true } = {}) {
   });
 
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url))));
+
+  // Last stop for errors Express raises itself (malformed JSON, body too large...): always JSON, never a stack trace.
+  // Express recognises an error handler by its four arguments, so `_next` stays even though it's unused.
+  app.use((err, req, res, _next) => {
+    const status = err.status || err.statusCode || 500;
+    if (status >= 500) console.error(err);
+    const message =
+      err.type === 'entity.parse.failed'
+        ? 'Request body is not valid JSON.'
+        : status === 413
+          ? 'Request body is too large.'
+          : status < 500
+            ? 'Bad request.'
+            : 'Something went wrong on our side.';
+    res.status(status).json({ error: status < 500 ? 'bad_request' : 'internal', message });
+  });
   return { app, commerce, genie };
 }
 

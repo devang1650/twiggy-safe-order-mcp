@@ -58,7 +58,7 @@ test('Genie refuses to place an order the user has not said yes to, then places 
   try {
     const user = commerce.createUser({
       email: 'a@b.c',
-      password: 'password1',
+      password: 'Tw1ggy-pass',
       diet: 'veg',
       allergens: [],
       city: 'Pune',
@@ -80,6 +80,7 @@ test('Genie refuses to place an order the user has not said yes to, then places 
     assert.match(t1.reply, /Shall I place/);
     assert.ok(events.some((e) => e.type === 'preview') && events.some((e) => e.type === 'text'));
     assert.equal(t1.prompt_tokens, 400);
+    assert.equal(lastRequest.max_tokens, 2048, 'every model call carries the output cap');
 
     // Server restart: a fresh Genie has no memory of its own; the chat and its preview must come back from the DB.
     const restarted = new Genie(commerce);
@@ -109,7 +110,7 @@ test('Genie refuses to place an order the user has not said yes to, then places 
     assert.equal(commerce.currentChat(user.id).id, emptyId);
     const other = commerce.createUser({
       email: 'z@b.c',
-      password: 'password1',
+      password: 'Tw1ggy-pass',
       diet: 'veg',
       allergens: [],
       city: 'Pune',

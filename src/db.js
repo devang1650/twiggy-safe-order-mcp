@@ -38,6 +38,9 @@ export function openDb(path = process.env.DB_PATH || 'twiggy.db') {
       restaurant_id TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, address TEXT NOT NULL,
       status TEXT NOT NULL, eta_minutes INTEGER NOT NULL, confirmation_id TEXT UNIQUE NOT NULL,
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      day TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
     CREATE TABLE IF NOT EXISTS chats (
       id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       title TEXT, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
