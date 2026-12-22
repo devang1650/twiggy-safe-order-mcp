@@ -1,0 +1,36 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo. Render reads this file and creates the service.
+# Secrets (sync: false) are asked for in the dashboard when the Blueprint is created; they are never stored here.
+services:
+  - type: web
+    name: twiggy-safe-order-mcp
+    runtime: node # version from .node-version (24)
+    region: singapore # closest Render region to India
+    # starter: always on and keeps a disk. The free plan sleeps after 15 min idle (~50 s to wake: graders' first
+    # request may time out) and loses the database on every restart. To use free anyway: plan: free, and delete the
+    # disk block and the DB_PATH variable below.
+    plan: starter
+    buildCommand: npm ci # with NODE_ENV=production this skips dev tools (ESLint, Prettier)
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true # every push to main redeploys
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LLM_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: LLM_MODEL
+        value: gemini-2.5-flash
+      - key: LLM_PRICE_IN_PER_M
+        value: '0.30'
+      - key: LLM_PRICE_OUT_PER_M
+        value: '2.50'
+      - key: LLM_API_KEY # Gemini key
+        sync: false
+      - key: STT_API_KEY # Groq key, for Whisper voice input
+        sync: false
+      - key: DB_PATH
+        value: /var/data/twiggy.db
+    disk:
+      name: twiggy-data
+      mountPath: /var/data
+      sizeGB: 1

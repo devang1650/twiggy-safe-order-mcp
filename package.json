@@ -12,7 +12,8 @@
     "eval": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning eval/run.js",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "eval:scenarios": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning eval/scenarios.js"
+    "eval:scenarios": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning eval/scenarios.js",
+    "smoke": "node scripts/smoke.js"
   },
   "license": "MIT",
   "dependencies": {

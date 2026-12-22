@@ -54,6 +54,9 @@ function parse(shape, data) {
   throw new AppError('bad_request', `Invalid input (${why})`.slice(0, 300));
 }
 
+// Server-sent event streams (chat replies, live order updates); X-Accel-Buffering stops proxies holding them back.
+const STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' };
+
 export function createApp({ dbPath, simulator = true } = {}) {
   const commerce = makeCommerce(openDb(dbPath));
   if (simulator) commerce.startSimulator();
@@ -241,9 +244,7 @@ export function createApp({ dbPath, simulator = true } = {}) {
     mine.push(res);
     streams.set(req.user.id, mine);
     openStreams++;
-    res
-      .set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
-      .flushHeaders();
+    res.set({ ...STREAM_HEADERS, Connection: 'keep-alive' }).flushHeaders();
     const on = (userId, order) => userId === req.user.id && res.write(`data: ${JSON.stringify(order)}\n\n`);
     commerce.events.on('order', on);
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -258,12 +259,27 @@ export function createApp({ dbPath, simulator = true } = {}) {
   });
 
   // ---- MCP (M3) ----
+  // Browser-based MCP clients (e.g. the web MCP Inspector) need CORS. Safe here: /mcp only accepts a bearer token,
+  // never the login cookie, so another site can't act as a signed-in user.
+  app.use('/mcp', (req, res, next) => {
+    res.set({
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version',
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate',
+    });
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
   app.all('/mcp', mcpHandler(commerce));
+
+  // For the hosting platform's health checks and uptime pings: cheap, no auth, touches the database.
+  app.get('/healthz', (req, res) => res.json({ ok: true, restaurants: commerce.CITIES.length > 0 }));
 
   // ---- Genie chat (M4), streamed as SSE ----
   const genie = new Genie(commerce);
   app.post('/api/chat', chatLimit, auth, async (req, res) => {
-    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' }).flushHeaders();
+    res.set(STREAM_HEADERS).flushHeaders();
     const send = (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
     try {
       await genie.turn({

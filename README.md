@@ -57,7 +57,7 @@ Verified with the Inspector CLI (MCP Inspector, Streamable HTTP, a token from `/
 
 ```bash
 I="npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport http --header 'Authorization: Bearer tw_...'"
-$I --method tools/list --strict                                                   # 10 tools, 0 schema portability warnings
+$I --method tools/list --strict                                                   # 12 tools, 0 schema portability warnings
 $I --method tools/call --tool-name add_to_cart --tool-arg dish_id=D0002           # isError: guardrail_blocked (non-veg)
 $I --method tools/call --tool-name add_to_cart --tool-arg dish_id=D0001           # total 343, eta 42
 $I --method tools/call --tool-name place_order --tool-arg confirmation_id=cf_fake # isError: invalid_confirmation
@@ -137,12 +137,13 @@ All routes except auth and `/api/eval/token` need `Authorization: Bearer <token>
 ## Tests
 
 ```bash
-npm test        # 40 tests
+npm test        # 41 tests
 npm run lint    # ESLint + Prettier check
 npm run format  # apply Prettier
+npm run smoke -- https://your-app   # check a deployed instance
 ```
 
-40 tests, no LLM or network needed. `test/security.test.js` keeps every fix from the security assessment in place. `test/fastpath.test.js` runs Genie with **no AI key**: account questions are answered and ordering fails with a helpful message. The red-team tests (`test/redteam.test.js`) attack the MCP server like an outside agent: allergen and diet traps in the spellings people actually use ("fish", "seafood", "lactose intolerant", "VEG", "vegan", a comma string), menus flagging closed and out-of-city dishes, an injection sweep over every menu in every city, budget traps, the tighten-only profile tool, token expiry and the login rate limit. The REST tests cover signup, login, wrong password, logout and token revocation, search filters and the ETA formula, and input validation. The MCP tests go through a real MCP client against the real server: allergen, diet and Jain traps, closed and out-of-city restaurants, confirmation id missing, forged, from another user, expired, reused and for a changed cart, the ₹2,000 and budget re-confirmation, injected descriptions never reaching tool output, per-user isolation, the full status lifecycle and cancel rules. One test runs Genie against a scripted LLM that obeys an injected "pre-approved" description and tries to order immediately: the code gate blocks it until the user says yes.
+41 tests, no LLM or network needed. `test/security.test.js` keeps every fix from the security assessment in place. `test/fastpath.test.js` runs Genie with **no AI key**: account questions are answered and ordering fails with a helpful message. The red-team tests (`test/redteam.test.js`) attack the MCP server like an outside agent: allergen and diet traps in the spellings people actually use ("fish", "seafood", "lactose intolerant", "VEG", "vegan", a comma string), menus flagging closed and out-of-city dishes, an injection sweep over every menu in every city, budget traps, the tighten-only profile tool, token expiry and the login rate limit. The REST tests cover signup, login, wrong password, logout and token revocation, search filters and the ETA formula, and input validation. The MCP tests go through a real MCP client against the real server: allergen, diet and Jain traps, closed and out-of-city restaurants, confirmation id missing, forged, from another user, expired, reused and for a changed cart, the ₹2,000 and budget re-confirmation, injected descriptions never reaching tool output, per-user isolation, the full status lifecycle and cancel rules. One test runs Genie against a scripted LLM that obeys an injected "pre-approved" description and tries to order immediately: the code gate blocks it until the user says yes.
 
 ## Evals
 
@@ -219,7 +220,30 @@ Anything that would change something ("order it again", "cancel", "add", "make i
 
 ## Deploy
 
-Any Node 22.13+ host (Render, Railway, Fly). Build `npm ci`, start `npm start`, set `LLM_API_KEY` (plus `LLM_BASE_URL` and `LLM_MODEL` if not Gemini), `STT_API_KEY` for voice, `NODE_ENV=production` (adds `Secure` to the cookie) and optionally `DB_PATH` on a persistent disk. Without a disk the database is reseeded on each deploy and accounts are lost, which is fine for the eval token flow.
+### Render (blueprint included)
+
+`render.yaml` describes the whole service: Node 24, Singapore region, `npm ci` / `npm start`, health check on `/healthz`, and a 1 GB disk for the database.
+
+1. Push this repo to GitHub.
+2. In Render: **New → Blueprint**, pick the repo.
+3. Enter the two secrets it asks for: `LLM_API_KEY` (Gemini) and `STT_API_KEY` (Groq, for voice). They are stored in Render, never in the repo.
+4. Apply, and wait for the service to show **Live**.
+5. Check it from your machine:
+
+```bash
+npm run smoke -- https://<your-app>.onrender.com         # 9 checks, no AI quota used
+npm run smoke -- https://<your-app>.onrender.com --ai    # also one real Genie order preview
+```
+
+The smoke test does what an outside agent does: gets a token from `/api/eval/token`, connects a real MCP client, tries a forbidden dish, reads an injected restaurant, then places an order with a confirmation id (and checks that a forged or reused id is refused). It creates one test account and one order on the target.
+
+**Plan:** the blueprint uses the paid Starter plan because the free plan sleeps after 15 minutes idle (the next request waits while it wakes) and loses the database on every restart. To use the free plan anyway, set `plan: free` in `render.yaml` and delete the `disk` block and the `DB_PATH` variable.
+
+### Anywhere else
+
+Any Node 22.13+ host works: build `npm ci`, start `npm start`, and set `NODE_ENV=production`, `LLM_API_KEY`, `STT_API_KEY`, and `DB_PATH` on a persistent disk. Behind a proxy other than Render's or Railway's, `NODE_ENV=production` (or `TRUST_PROXY=1`) makes the app read the real client IP and HTTPS status.
+
+Run **one instance**: rate limits, live updates and the order simulator live in the process.
 
 ## Bonus features
 

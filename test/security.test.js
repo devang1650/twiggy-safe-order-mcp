@@ -201,3 +201,13 @@ test('L5: at most 5 sessions per user, and "log out everywhere" ends them all', 
   commerce.revokeAllTokens(user.id);
   assert.ok(tokens.every((t) => !commerce.userForToken(t)));
 });
+
+test('deployment: health check, and CORS on /mcp only (bearer-token endpoint), not on the cookie API', async () => {
+  assert.deepEqual(await (await fetch(`${base}/healthz`)).json(), { ok: true, restaurants: true });
+  const pre = await fetch(`${base}/mcp`, { method: 'OPTIONS', headers: { origin: 'https://inspector.example' } });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+  assert.match(pre.headers.get('access-control-allow-headers'), /Authorization/);
+  const api = await fetch(`${base}/api/me`, { headers: { origin: 'https://evil.example' } });
+  assert.equal(api.headers.get('access-control-allow-origin'), null, 'cookie API stays same-origin');
+});
