@@ -26,15 +26,20 @@ const STATUS = {
   not_cancellable: 409,
 };
 
-// Fixed-window rate limit per client IP, in memory (one process). Enough to stop password guessing and runaway
-// clients; a shared store (Redis) would be needed with several instances.
-function rateLimit(max, windowMs) {
+// The visitor's address. Render sits behind Cloudflare, so req.ip there is a proxy address that changes between
+// requests; Cloudflare sets CF-Connecting-IP itself. Elsewhere a client could fake that header, so it is ignored.
+const clientIp = (req) => (process.env.RENDER && req.get('cf-connecting-ip')) || req.ip;
+
+// Fixed-window rate limit, in memory (one process), per client IP unless keyOf says otherwise. Enough to stop password
+// guessing and runaway clients; a shared store (Redis) would be needed with several instances.
+function rateLimit(max, windowMs, keyOf = clientIp) {
   const hits = new Map();
   return (req, res, next) => {
     const t = Date.now();
     if (hits.size > 10_000) hits.clear(); // bound memory
-    const h = hits.get(req.ip);
-    if (!h || t - h.start > windowMs) hits.set(req.ip, { start: t, n: 1 });
+    const key = keyOf(req);
+    const h = hits.get(key);
+    if (!h || t - h.start > windowMs) hits.set(key, { start: t, n: 1 });
     else if (++h.n > max) {
       res.set('Retry-After', String(Math.ceil((h.start + windowMs - t) / 1000)));
       return res
@@ -82,6 +87,13 @@ export function createApp({ dbPath, simulator = true } = {}) {
   const { NODE_ENV, RENDER, RAILWAY_ENVIRONMENT, TRUST_PROXY } = process.env;
   if (NODE_ENV === 'production' || RENDER || RAILWAY_ENVIRONMENT || TRUST_PROXY) app.set('trust proxy', 1);
   const authLimit = rateLimit(10, 60_000); // signup/login: 10 a minute per IP
+  // Per account as well, so guessing one person's password from many addresses is limited too.
+  const loginLimit = rateLimit(10, 60_000, (req) =>
+    String(req.body?.email ?? '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 200),
+  );
   const chatLimit = rateLimit(30, 60_000); // each chat message costs LLM tokens
   app.use(express.json({ limit: '100kb' }));
 
@@ -115,7 +127,7 @@ export function createApp({ dbPath, simulator = true } = {}) {
   app.post('/api/auth/signup', authLimit, (req, res) =>
     h(() => session(req, res, commerce.createUser(req.body || {})))(req, res),
   );
-  app.post('/api/auth/login', authLimit, (req, res) =>
+  app.post('/api/auth/login', authLimit, loginLimit, (req, res) =>
     h(() => session(req, res, commerce.login(req.body?.email, req.body?.password)))(req, res),
   );
   app.post('/api/auth/logout-all', auth, (req, res) => {

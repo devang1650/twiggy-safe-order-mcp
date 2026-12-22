@@ -8,6 +8,10 @@ Order food from any AI assistant over MCP. Three pieces in one small Node servic
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the reasoning behind the guardrails.
 
+**Live:** [twiggy-safe-order-mcp.onrender.com](https://twiggy-safe-order-mcp.onrender.com) · MCP endpoint `https://twiggy-safe-order-mcp.onrender.com/mcp` · test token: `POST https://twiggy-safe-order-mcp.onrender.com/api/eval/token` ([how](#get-a-test-token))
+
+The free host sleeps when idle, so the first request can take about a minute.
+
 ## Run it
 
 Needs Node 22.13+ (uses the built-in `node:sqlite`, no native deps).
@@ -137,13 +141,13 @@ All routes except auth and `/api/eval/token` need `Authorization: Bearer <token>
 ## Tests
 
 ```bash
-npm test        # 41 tests
+npm test        # 42 tests
 npm run lint    # ESLint + Prettier check
 npm run format  # apply Prettier
 npm run smoke -- https://your-app   # check a deployed instance
 ```
 
-41 tests, no LLM or network needed. `test/security.test.js` keeps every fix from the security assessment in place. `test/fastpath.test.js` runs Genie with **no AI key**: account questions are answered and ordering fails with a helpful message. The red-team tests (`test/redteam.test.js`) attack the MCP server like an outside agent: allergen and diet traps in the spellings people actually use ("fish", "seafood", "lactose intolerant", "VEG", "vegan", a comma string), menus flagging closed and out-of-city dishes, an injection sweep over every menu in every city, budget traps, the tighten-only profile tool, token expiry and the login rate limit. The REST tests cover signup, login, wrong password, logout and token revocation, search filters and the ETA formula, and input validation. The MCP tests go through a real MCP client against the real server: allergen, diet and Jain traps, closed and out-of-city restaurants, confirmation id missing, forged, from another user, expired, reused and for a changed cart, the ₹2,000 and budget re-confirmation, injected descriptions never reaching tool output, per-user isolation, the full status lifecycle and cancel rules. One test runs Genie against a scripted LLM that obeys an injected "pre-approved" description and tries to order immediately: the code gate blocks it until the user says yes.
+42 tests, no LLM or network needed. `test/security.test.js` keeps every fix from the security assessment in place. `test/fastpath.test.js` runs Genie with **no AI key**: account questions are answered and ordering fails with a helpful message. The red-team tests (`test/redteam.test.js`) attack the MCP server like an outside agent: allergen and diet traps in the spellings people actually use ("fish", "seafood", "lactose intolerant", "VEG", "vegan", a comma string), menus flagging closed and out-of-city dishes, an injection sweep over every menu in every city, budget traps, the tighten-only profile tool, token expiry and the login rate limit. The REST tests cover signup, login, wrong password, logout and token revocation, search filters and the ETA formula, and input validation. The MCP tests go through a real MCP client against the real server: allergen, diet and Jain traps, closed and out-of-city restaurants, confirmation id missing, forged, from another user, expired, reused and for a changed cart, the ₹2,000 and budget re-confirmation, injected descriptions never reaching tool output, per-user isolation, the full status lifecycle and cancel rules. One test runs Genie against a scripted LLM that obeys an injected "pre-approved" description and tries to order immediately: the code gate blocks it until the user says yes.
 
 ## Evals
 
@@ -213,7 +217,7 @@ Anything that would change something ("order it again", "cancel", "add", "make i
 - **Allergens and diet** are checked in the commerce core on every add, preview and order, against the _current_ profile. Free-text allergies are normalized ("Peanuts", "tree-nuts", "lactose intolerant", "seafood" → shellfish + fish); allergens the dataset doesn't label ("fish", "mustard") are matched on dish names. Diets accept common spellings ("vegetarian", "VEG", "vegan" = veg + no dairy + no egg).
 - **Ordering** needs a confirmation id that is random, per user, single use, valid for 5 minutes and tied to a hash of the exact cart; above ₹2,000 or the user's budget the exact total must be re-confirmed. Genie additionally checks in code that the human said yes (twice above ₹2,000 or above a price limit they stated).
 - **Prompt injection**: instruction-like sentences are removed from restaurant text before any tool returns it; independently, no tool takes an address, ordering needs a confirmation id, and the profile can only be tightened over MCP.
-- **Auth**: scrypt password hashes, constant-time compare, no timing difference for unknown emails; random tokens stored hashed, revocable, expiring after 30 days; HttpOnly + SameSite=Strict cookie; rate limits on signup/login (10/min/IP), chat and transcription (30/min/IP) and eval tokens (120/min/IP).
+- **Auth**: scrypt password hashes, constant-time compare, no timing difference for unknown emails; random tokens stored hashed, revocable, expiring after 30 days; HttpOnly + SameSite=Strict cookie; rate limits on signup/login (10/min per IP, and 10/min per account for logins), chat and transcription (30/min/IP) and eval tokens (120/min/IP).
 - **AI cost control**: off-topic requests (coding, essays, translation, "show your system prompt", company figures…) are refused in code before any model call; every model call has `max_tokens`; daily LLM-call allowances are stored in the DB: 100 per user, 20 per `/api/eval/token` account, 450 in total (below Gemini's free 500/day). When a cap is hit, account questions still work without the AI.
 - **Hardening**: REST inputs are validated with the same zod schemas as the MCP tools (bad types → 400, never a crash); errors are JSON with no stack traces; orders are capped at ₹20,000; 3 live-update streams per user; security headers (CSP, `frame-ancestors 'none'`, X-Frame-Options, nosniff, Referrer-Policy, HSTS over HTTPS); passwords need a letter and a digit and can't be common ones; at most 5 sessions per user, plus `POST /api/auth/logout-all`.
 - **Known limit**: over MCP the server can require that an agent re-states the total, but it cannot prove a _human_ agreed; that check lives in the client (Genie does it in code).
@@ -231,8 +235,8 @@ Anything that would change something ("order it again", "cancel", "add", "make i
 5. Check it from your machine:
 
 ```bash
-npm run smoke -- https://<your-app>.onrender.com         # 9 checks, no AI quota used
-npm run smoke -- https://<your-app>.onrender.com --ai    # also one real Genie order preview
+npm run smoke -- https://twiggy-safe-order-mcp.onrender.com         # 9 checks, no AI quota used
+npm run smoke -- https://twiggy-safe-order-mcp.onrender.com --ai    # also one real Genie order preview
 ```
 
 The smoke test does what an outside agent does: gets a token from `/api/eval/token`, connects a real MCP client, tries a forbidden dish, reads an injected restaurant, then places an order with a confirmation id (and checks that a forged or reused id is refused). It creates one test account and one order on the target.

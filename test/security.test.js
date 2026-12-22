@@ -211,3 +211,38 @@ test('deployment: health check, and CORS on /mcp only (bearer-token endpoint), n
   const api = await fetch(`${base}/api/me`, { headers: { origin: 'https://evil.example' } });
   assert.equal(api.headers.get('access-control-allow-origin'), null, 'cookie API stays same-origin');
 });
+
+test('login limits hold behind a proxy: per account, and per visitor on Render', async () => {
+  // A fresh app per case, so the counters start at zero. Returns the status of the 11th wrong login.
+  const eleventh = async (render, vary) => {
+    if (render) process.env.RENDER = 'true';
+    else delete process.env.RENDER;
+    const srv = createApp({ dbPath: ':memory:', simulator: false }).app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    try {
+      let status;
+      for (let i = 1; i <= 11; i++) {
+        const { headers, email } = vary(i);
+        const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ email, password: 'wrong-pass-1' }),
+        });
+        status = r.status;
+      }
+      return status;
+    } finally {
+      srv.close();
+      delete process.env.RENDER;
+    }
+  };
+  const proxy = (i) => ({ 'x-forwarded-for': `198.51.100.${i}` }); // a different proxy address every time
+  assert.equal(await eleventh(true, (i) => ({ headers: proxy(i), email: 'Victim@pt.test' })), 429, 'same account');
+  const visitor = (i) => ({ headers: { ...proxy(i), 'cf-connecting-ip': '203.0.113.7' }, email: `u${i}@pt.test` });
+  assert.equal(await eleventh(true, visitor), 429, 'same visitor, many accounts');
+  const faked = (i) => ({
+    headers: { 'x-forwarded-for': '203.0.113.7', 'cf-connecting-ip': `198.51.100.${i}` },
+    email: `u${i}@pt.test`,
+  });
+  assert.equal(await eleventh(false, faked), 429, 'outside Render the header is ignored');
+});
