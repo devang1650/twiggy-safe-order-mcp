@@ -134,3 +134,33 @@ test('profile edits are validated and take effect immediately', async () => {
     'guardrail_blocked',
   );
 });
+
+test('multi-dish search ranks restaurants by dishes covered and never offers an unsafe one', async () => {
+  const { body } = await call('POST', '/api/eval/token', {
+    body: { diet: 'veg', allergens: ['dairy'], city: 'Bengaluru' },
+  });
+  const t = body.token;
+  const search = async (dishes) =>
+    (await call('GET', `/api/restaurants?dishes=${encodeURIComponent(dishes.join(','))}`, { token: t })).body;
+  const all = await search(['veg hakka noodles', 'veg manchurian']);
+  assert.equal(all.requested, 2);
+  assert.equal(all.restaurants[0].covers, 2);
+  assert.deepEqual(all.restaurants[0].missing, []);
+  assert.deepEqual(
+    all.restaurants[0].matching_dishes.map((d) => d.for),
+    ['veg hakka noodles', 'veg manchurian'],
+  );
+  assert.equal(all.note, undefined);
+  for (let i = 1; i < all.restaurants.length; i++)
+    assert.ok(all.restaurants[i - 1].covers >= all.restaurants[i].covers);
+  const mixed = await search(['masala dosa', 'paneer butter masala', 'gulab jamun']);
+  assert.ok(mixed.restaurants[0].covers < 3 && mixed.restaurants[0].missing.length > 0);
+  assert.match(mixed.note, /No restaurant .* has all 3 dishes/);
+  assert.ok(mixed.dishes_hidden_for_diet_or_allergy > 0, 'paneer (dairy) was hidden');
+  for (const r of mixed.restaurants) for (const d of r.matching_dishes) assert.ok(!d.allergens.includes('dairy'), d.id);
+  assert.equal(
+    (await call('GET', '/api/restaurants?dishes=only-one', { token: t })).status,
+    400,
+    'needs 2 to 6 dishes',
+  );
+});

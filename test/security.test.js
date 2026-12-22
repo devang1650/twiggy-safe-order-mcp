@@ -246,3 +246,20 @@ test('login limits hold behind a proxy: per account, and per visitor on Render',
   });
   assert.equal(await eleventh(false, faked), 429, 'outside Render the header is ignored');
 });
+
+test('demo logins: seeded once, usable, and protected from being changed by other visitors', async () => {
+  const { DEMO_ACCOUNTS, DEMO_PASSWORD } = await import('../src/commerce.js');
+  commerce.seedDemoAccounts();
+  commerce.seedDemoAccounts(); // a restart must not duplicate anything
+  for (const a of DEMO_ACCOUNTS) {
+    const r = await req('POST', '/api/auth/login', { body: { email: a.email, password: DEMO_PASSWORD } });
+    assert.equal(r.status, 200, a.email);
+  }
+  const veg = commerce.login('veg@demo.twiggy', DEMO_PASSWORD);
+  assert.equal(commerce.listOrders(veg).length, 1, 'one seeded past order');
+  const token = commerce.issueToken(veg.id);
+  assert.equal((await req('PATCH', '/api/me', { token, body: { allergens: [] } })).status, 403);
+  assert.equal((await req('POST', '/api/auth/logout-all', { token })).status, 403);
+  assert.throws(() => commerce.restrictProfile(veg, { allergens: ['soy'] }), /Demo accounts are shared/);
+  assert.deepEqual(commerce.getUser(veg.id).allergens, ['peanut'], 'profile unchanged');
+});

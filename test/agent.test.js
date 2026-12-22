@@ -24,7 +24,7 @@ function fakeLlm() {
     let out;
     if (last.role === 'user' && /R041/.test(last.content)) out = { tool: 'add_to_cart', args: { dish_id: 'D1001' } };
     else if (lastTool === 'add_to_cart') out = { tool: 'preview_order', args: {} };
-    else if (lastTool === 'preview_order' || (last.role === 'user' && /yes/.test(last.content)))
+    else if (lastTool === 'preview_order' || (last.role === 'user' && /yes/.test(last.content) && preview))
       out = { tool: 'place_order', args: { confirmation_id: preview.confirmation_id } };
     else if (lastTool === 'place_order' && /BLOCKED/.test(last.content))
       out = { text: `Jeera Rice ₹${preview.total}. Shall I place this order?` };
@@ -99,7 +99,13 @@ test('Genie refuses to place an order the user has not said yes to, then places 
 
     // New chat: the old one stays in the list, and its requests become Genie's memory in the new chat.
     restarted.reset(user.id);
-    assert.equal(restarted.history(user.id).items.length, 0);
+    const fresh = restarted.history(user.id).items;
+    assert.deepEqual(
+      fresh.map((i) => i.type),
+      ['bot'],
+      'a new chat holds only the greeting',
+    );
+    assert.match(fresh[0].text, /^Hey /);
     assert.equal(commerce.listChats(user.id).length, 1);
     assert.deepEqual(
       commerce.earlierRequests(user.id, commerce.currentChat(user.id).id).map((e) => e.text),
@@ -123,6 +129,16 @@ test('Genie refuses to place an order the user has not said yes to, then places 
     restarted.reset(other.id);
     await restarted.turn({ user: other, token: commerce.issueToken(other.id), baseUrl, text: 'paneer dish please' });
     assert.ok(lastRequest.tools?.length > 0, 'tools available for a food request');
+
+    // G2: a "yes" to the greeting's usual is a real request (tools on), and the AI is told which dish was offered.
+    commerce.addToCart(other, { dish_id: 'D1001' });
+    const p = commerce.previewOrder(other);
+    commerce.placeOrder(other, { confirmation_id: p.confirmation_id, confirm_total: p.total });
+    restarted.reset(other.id);
+    assert.match(restarted.history(other.id).items[0].text, /Your usual \*\*Jeera Rice\*\*/);
+    await restarted.turn({ user: other, token: commerce.issueToken(other.id), baseUrl, text: 'yes' });
+    assert.ok(lastRequest.tools?.length > 0, 'not treated as a vague first message');
+    assert.match(lastRequest.messages[0].content, /If the user accepts, add_to_cart dish_id D1001/);
   } finally {
     srv.close();
     llm.close();

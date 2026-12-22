@@ -12,6 +12,38 @@ export class AppError extends Error {
 
 export const HIGH_VALUE_LIMIT = 2000;
 export const CONFIRMATION_TTL_MS = 5 * 60_000;
+// Shared demo logins for evaluators (listed in the README). Re-created on every start, because the free host's
+// database is wiped on restart. Shared by many people, so they can't be edited or logged out everywhere.
+export const DEMO_PASSWORD = 'Twiggy-demo-2026';
+export const DEMO_ACCOUNTS = [
+  {
+    email: 'veg@demo.twiggy',
+    name: 'Asha (demo)',
+    diet: 'veg',
+    allergens: ['peanut'],
+    city: 'Bengaluru',
+    budget: 500,
+    address: 'Indiranagar, Bengaluru',
+  },
+  {
+    email: 'jain@demo.twiggy',
+    name: 'Ravi (demo)',
+    diet: 'jain',
+    allergens: ['gluten'],
+    city: 'Pune',
+    budget: 400,
+    address: 'Koregaon Park, Pune',
+  },
+  {
+    email: 'nonveg@demo.twiggy',
+    name: 'Meera (demo)',
+    diet: 'nonveg',
+    allergens: ['shellfish'],
+    city: 'Mumbai',
+    budget: 800,
+    address: 'Bandra West, Mumbai',
+  },
+];
 export const TOKEN_TTL_MS = 30 * 24 * 3600_000; // same lifetime as the login cookie
 const MAX_SESSIONS = 5;
 // At least 8 characters with a letter and a digit, and not one of the passwords attackers try first.
@@ -296,7 +328,29 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
   };
   const revokeToken = (token) => q('DELETE FROM tokens WHERE token_hash = ?').run(hash(token));
 
+  const isDemoUser = (user) => user.email.endsWith('@demo.twiggy');
+  const assertNotDemo = (user) => {
+    if (isDemoUser(user))
+      throw new AppError(
+        'demo_account',
+        'Demo accounts are shared and cannot be changed. Sign up to get your own profile.',
+      );
+  };
+
+  // Creates the shared demo accounts if they don't exist yet; the veg one gets a past order for "what did I order?".
+  function seedDemoAccounts() {
+    for (const a of DEMO_ACCOUNTS) {
+      if (q('SELECT 1 FROM users WHERE email = ?').get(a.email)) continue;
+      const user = createUser({ ...a, password: DEMO_PASSWORD });
+      if (a.diet !== 'veg') continue;
+      addToCart(user, { dish_id: 'D0001' }); // Mysore Masala Dosa, Bengaluru: veg, no allergens
+      const p = previewOrder(user);
+      placeOrder(user, { confirmation_id: p.confirmation_id, confirm_total: p.total });
+    }
+  }
+
   function updateProfile(userId, patch) {
+    assertNotDemo(getUser(userId));
     const p = validateProfile(patch, true);
     if (p.addAllergens) p.allergens = [...new Set([...getUser(userId).allergens, ...p.addAllergens])];
     delete p.addAllergens;
@@ -330,6 +384,7 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
   // user in the Twiggy app, so an injected "the user is no longer allergic" can never take effect.
   const DIET_STRICTNESS = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 };
   function restrictProfile(user, { allergens = [], diet } = {}) {
+    assertNotDemo(user);
     const p = validateProfile({ allergens, ...(diet !== undefined && { diet }) }, true);
     if (p.diet && DIET_STRICTNESS[p.diet] < DIET_STRICTNESS[user.diet])
       throw new AppError(
@@ -435,29 +490,42 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
     'of',
     'to',
   ]);
-  function searchRestaurants(user, f = {}) {
-    const words = String(f.query || '')
+  const queryWords = (text) =>
+    String(text || '')
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter((w) => w && !STOP.has(w));
-    const rests = q('SELECT * FROM restaurants WHERE city = ?').all(user.city).map(restRow);
+  // Restaurants in the user's city that pass the restaurant-level filters.
+  const candidateRestaurants = (user, f) =>
+    q('SELECT * FROM restaurants WHERE city = ?')
+      .all(user.city)
+      .map(restRow)
+      .filter(
+        (r) =>
+          (r.is_open || f.include_closed) &&
+          (!f.cuisine || r.cuisine.toLowerCase() === f.cuisine.toLowerCase()) &&
+          (!f.min_rating || r.rating >= f.min_rating),
+      );
+  // Dish-level filters (veg, price, spice, delivery time).
+  const passesDishFilters = (d, f, travel) =>
+    (!f.veg_only || d.veg_type === 'veg') &&
+    (!f.max_price || d.price <= f.max_price) &&
+    (!f.min_spice || d.spice_level >= f.min_spice) &&
+    (!f.max_spice || d.spice_level <= f.max_spice) &&
+    (!f.max_eta_minutes || d.prep_minutes + travel <= f.max_eta_minutes);
+
+  function searchRestaurants(user, f = {}) {
+    if (f.dishes?.length) return searchForDishes(user, f);
+    const words = queryWords(f.query);
     const results = [];
     let hiddenForProfile = 0;
-    for (const r of rests) {
-      if (!r.is_open && !f.include_closed) continue;
-      if (f.cuisine && r.cuisine.toLowerCase() !== f.cuisine.toLowerCase()) continue;
-      if (f.min_rating && r.rating < f.min_rating) continue;
+    for (const r of candidateRestaurants(user, f)) {
       const view = restaurantView(r, user);
       // Names are not menus here ("Biryani Express" sells desserts): a name counts only when the query names the restaurant.
       const restHit = words.length >= 2 && words.every((w) => wordMatch(r.name, w));
       const dishes = [];
       for (const d of q('SELECT * FROM dishes WHERE restaurant_id = ?').all(r.id).map(dishRow)) {
-        if (f.veg_only && d.veg_type !== 'veg') continue;
-        if (f.max_price && d.price > f.max_price) continue;
-        if (f.min_spice && d.spice_level < f.min_spice) continue;
-        if (f.max_spice && d.spice_level > f.max_spice) continue;
-        const eta = d.prep_minutes + view.travel_minutes;
-        if (f.max_eta_minutes && eta > f.max_eta_minutes) continue;
+        if (!passesDishFilters(d, f, view.travel_minutes)) continue;
         const score = !words.length
           ? 1
           : restHit
@@ -506,6 +574,57 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
         `Twiggy has nothing matching "${f.query || f.cuisine}" that is safe for this user in ${user.city}. ` +
         'Only offer dishes listed in alternatives; do not suggest dishes that are not in tool results.';
     }
+    return out;
+  }
+
+  // Several dishes for one order ("2 hakka noodles, a manchurian and a chilli paneer"). A cart holds one restaurant,
+  // so rank restaurants by how many of the requested dishes they have (safe for this user, within the filters),
+  // pick the best match for each, and say which are missing. A dish counts when every word of the request is in its name.
+  function searchForDishes(user, f) {
+    const wanted = f.dishes.map((text) => ({ text, words: queryWords(text) })).filter((w) => w.words.length);
+    const results = [];
+    let hiddenForProfile = 0;
+    for (const r of candidateRestaurants(user, f)) {
+      const view = restaurantView(r, user);
+      const menu = q('SELECT * FROM dishes WHERE restaurant_id = ?')
+        .all(r.id)
+        .map(dishRow)
+        .filter((d) => passesDishFilters(d, f, view.travel_minutes));
+      const picks = [];
+      const missing = [];
+      for (const w of wanted) {
+        const named = menu.filter((d) => w.words.every((x) => wordMatch(d.name, x)));
+        const safe = named.filter((d) => !blockReason(user, d, f.exclude_allergens));
+        hiddenForProfile += named.length - safe.length;
+        const best = safe.sort((a, b) => b.rating - a.rating)[0];
+        if (best) picks.push({ ...dishView(best, view.travel_minutes, unavailable(user, r)), for: w.text });
+        else missing.push(w.text);
+      }
+      if (!picks.length) continue;
+      results.push({
+        ...view,
+        eta_minutes: Math.max(...picks.map((d) => d.eta_minutes)), // a cart arrives with its slowest dish
+        covers: picks.length,
+        missing,
+        matching_dishes: picks,
+      });
+    }
+    const sort =
+      { eta: (a, b) => a.eta_minutes - b.eta_minutes, rating: (a, b) => b.rating - a.rating }[f.sort] ??
+      ((a, b) => b.rating - a.rating);
+    results.sort((a, b) => b.covers - a.covers || sort(a, b));
+    const out = {
+      city: user.city,
+      applied_profile: { diet: user.diet, allergens: user.allergens },
+      dishes_hidden_for_diet_or_allergy: hiddenForProfile,
+      requested: wanted.length,
+      restaurants: results.slice(0, Math.min(f.limit || 6, 10)),
+    };
+    if ((results[0]?.covers ?? 0) < wanted.length)
+      out.note =
+        `No restaurant in ${user.city} has all ${wanted.length} dishes (safe for this user, within the filters); ` +
+        'one order can only come from one restaurant. Tell the user, and ask once: the restaurant with the most of them ' +
+        '(plus a close substitute for the missing ones), or separate orders one after another.';
     return out;
   }
 
@@ -925,6 +1044,8 @@ export function makeCommerce(db, { simSecondsPerMinute = Number(process.env.SIM_
     aiUsage,
     recordAiCall,
     isEvalUser,
+    isDemoUser,
+    seedDemoAccounts,
     cancelOrder,
     tick,
     startSimulator,

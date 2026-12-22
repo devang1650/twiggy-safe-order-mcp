@@ -12,6 +12,40 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the reasoning behind t
 
 The free host sleeps when idle, so the first request can take about a minute.
 
+## Test logins
+
+Open the live link and log in with any of these. They are shared demo accounts: re-created on every start, and they can't be edited, so each evaluator sees the same profile.
+
+| Email                | Password           | Profile                                                                | Try                                                                                                                      |
+| -------------------- | ------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `veg@demo.twiggy`    | `Twiggy-demo-2026` | Vegetarian, **peanut** allergy, Bengaluru, budget ₹500, one past order | "something spicy under 300 in 30 minutes", then "make it two", "yes"; "what did I order?"; "add Peanut Chikki" (refused) |
+| `jain@demo.twiggy`   | `Twiggy-demo-2026` | **Jain**, **gluten** allergy, Pune, budget ₹400                        | "jain food, gluten free"; "a dessert under 150"                                                                          |
+| `nonveg@demo.twiggy` | `Twiggy-demo-2026` | Non-veg, **shellfish** allergy, Mumbai, budget ₹800                    | "I want prawn curry" (refused, safe alternative offered); "2 chicken biryanis" (over budget: asks again)                 |
+
+For MCP clients and automated tests, get a token for a fresh user with any profile from `POST /api/eval/token` ([below](#get-a-test-token)). Or sign up for your own account.
+
+## Feature status
+
+| Requirement               | Status       | Notes                                                                                                                                                                                                                                       |
+| ------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1 Auth and profile       | ✅ Done      | Signup, login, logout, log-out-everywhere; profile with address, diet (veg, Jain, eggetarian, non-veg), allergens, budget; edit form; every cart, order and chat belongs to one user                                                        |
+| M2 Commerce API           | ✅ Done      | Search by cuisine, veg, price, rating, delivery ETA (prep + distance-based travel), several dishes at once; menus; carts; PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED simulator; closed restaurants refused                |
+| M3 MCP server             | ✅ Done      | 8 required tools + 4 extras, typed input and output schemas, bearer auth per user; `place_order` needs a valid, unexpired, single-use confirmation id for the exact cart; verified with MCP Inspector on the live URL                       |
+| M4 Genie agent            | ✅ Done      | Multi-turn edits ("make it two", swaps), one clarifying question (enforced in code for vague first messages), preview + explicit yes before ordering (enforced in code)                                                                     |
+| M5 Guardrails in code     | ✅ Done      | Allergen and diet on every add, preview and order; ₹2,000 and over-budget re-confirmation; injected restaurant text removed; red-team and security tests                                                                                    |
+| M6 Evals                  | ✅ Done      | 40 sample intents end to end + 6 multi-turn scenarios + 18 out-of-scope messages; results under [Evals](#evals)                                                                                                                             |
+| G1 Streaming + tool trace | ✅ Done      | Replies stream word by word; every tool call shown with its result                                                                                                                                                                          |
+| G2 Preference memory      | ✅ Done      | A new chat opens with "Your usual **Mysore Masala Dosa** from **Chaat Hub 1** (₹343)?" (only if it can still be ordered safely); "yes" reorders it through the normal preview and confirmation; plus saved chats and memory of recent chats |
+| G3 Live order tracking    | ✅ Done      | Status changes pushed into the chat (SSE)                                                                                                                                                                                                   |
+| Bonus: voice              | ✅ Done      | Speech in any language (Whisper), replies read aloud                                                                                                                                                                                        |
+| Bonus: Hinglish           | ✅ Done      | Replies in the user's language and script; yes/no understood in 9 Indian languages                                                                                                                                                          |
+| Bonus: time of day        | ✅ Done      | The greeting suggests well-rated safe dishes that suit the hour (breakfast, lunch, snacks, dinner, late night); Genie prefers those cuisines when you leave the choice to it. No weather                                                    |
+| Bonus: group orders       | ❌ Not built |                                                                                                                                                                                                                                             |
+| Extra: answers without AI | ✅ Done      | Orders, spending, tracking, cart and profile questions answered from the database, even with no AI key                                                                                                                                      |
+| Extra: security           | ✅ Done      | Assessed and hardened; see [Security](#security-and-guardrails-at-a-glance)                                                                                                                                                                 |
+
+**Known limits:** opening hours are shown but not enforced (`is_open` decides, as the dataset says); one instance only; on the free host the database resets on restart (demo logins are re-created).
+
 ## Run it
 
 Needs Node 22.13+ (uses the built-in `node:sqlite`, no native deps).
@@ -93,20 +127,20 @@ $I --method tools/call --tool-name track_order                                  
 
 ### Tools
 
-| Tool                 | What it does                                                                                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get_profile`        | Diet, allergens, budget, city, address and usual orders (preference memory).                                                                                                                                       |
-| `restrict_profile`   | Add allergies or a stricter diet the user mentions in conversation. **Tighten-only**: it can never remove an allergen or loosen a diet (that needs the user in the app), so injected text can't switch safety off. |
-| `search_restaurants` | Open restaurants in the user's city, filtered by query, cuisine, veg, max price, rating, max ETA, spice range, extra allergens; sort by rating, ETA or price. Unsafe dishes for the user are excluded.             |
-| `get_menu`           | Full menu; each dish has `allowed` and `blocked_reason` for the user.                                                                                                                                              |
-| `add_to_cart`        | Refuses allergens, diet violations, closed and out-of-city restaurants. One restaurant per cart.                                                                                                                   |
-| `update_cart_item`   | Set quantity, 0 removes. For "make it two" and swaps.                                                                                                                                                              |
-| `view_cart`          | Items, total, ETA, budget check.                                                                                                                                                                                   |
-| `preview_order`      | Revalidates the cart and returns a `confirmation_id` (5 min, single use, bound to this exact cart and user).                                                                                                       |
-| `place_order`        | Requires that `confirmation_id`. Above ₹2,000 or over the user's budget it also requires `confirm_total` equal to the previewed total.                                                                             |
-| `track_order`        | Status, timeline and minutes remaining.                                                                                                                                                                            |
-| `list_orders`        | Orders and amount spent for today / yesterday / last 7 days / this month / all time (Indian calendar day); cancelled orders listed but not counted.                                                                |
-| `cancel_order`       | Allowed while `PLACED` or `ACCEPTED`.                                                                                                                                                                              |
+| Tool                 | What it does                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_profile`        | Diet, allergens, budget, city, address and usual orders (preference memory).                                                                                                                                                                                                                                                                                 |
+| `restrict_profile`   | Add allergies or a stricter diet the user mentions in conversation. **Tighten-only**: it can never remove an allergen or loosen a diet (that needs the user in the app), so injected text can't switch safety off.                                                                                                                                           |
+| `search_restaurants` | Open restaurants in the user's city, filtered by query, cuisine, veg, max price, rating, max ETA, spice range, extra allergens; sort by rating, ETA or price. Unsafe dishes for the user are excluded. With `dishes` (2–6 names), ranks restaurants by how many of them they have and lists what each is missing, since one order comes from one restaurant. |
+| `get_menu`           | Full menu; each dish has `allowed` and `blocked_reason` for the user.                                                                                                                                                                                                                                                                                        |
+| `add_to_cart`        | Refuses allergens, diet violations, closed and out-of-city restaurants. One restaurant per cart.                                                                                                                                                                                                                                                             |
+| `update_cart_item`   | Set quantity, 0 removes. For "make it two" and swaps.                                                                                                                                                                                                                                                                                                        |
+| `view_cart`          | Items, total, ETA, budget check.                                                                                                                                                                                                                                                                                                                             |
+| `preview_order`      | Revalidates the cart and returns a `confirmation_id` (5 min, single use, bound to this exact cart and user).                                                                                                                                                                                                                                                 |
+| `place_order`        | Requires that `confirmation_id`. Above ₹2,000 or over the user's budget it also requires `confirm_total` equal to the previewed total.                                                                                                                                                                                                                       |
+| `track_order`        | Status, timeline and minutes remaining.                                                                                                                                                                                                                                                                                                                      |
+| `list_orders`        | Orders and amount spent for today / yesterday / last 7 days / this month / all time (Indian calendar day); cancelled orders listed but not counted.                                                                                                                                                                                                          |
+| `cancel_order`       | Allowed while `PLACED` or `ACCEPTED`.                                                                                                                                                                                                                                                                                                                        |
 
 ## REST API
 
@@ -141,13 +175,13 @@ All routes except auth and `/api/eval/token` need `Authorization: Bearer <token>
 ## Tests
 
 ```bash
-npm test        # 42 tests
+npm test        # 45 tests
 npm run lint    # ESLint + Prettier check
 npm run format  # apply Prettier
 npm run smoke -- https://your-app   # check a deployed instance
 ```
 
-42 tests, no LLM or network needed. `test/security.test.js` keeps every fix from the security assessment in place. `test/fastpath.test.js` runs Genie with **no AI key**: account questions are answered and ordering fails with a helpful message. The red-team tests (`test/redteam.test.js`) attack the MCP server like an outside agent: allergen and diet traps in the spellings people actually use ("fish", "seafood", "lactose intolerant", "VEG", "vegan", a comma string), menus flagging closed and out-of-city dishes, an injection sweep over every menu in every city, budget traps, the tighten-only profile tool, token expiry and the login rate limit. The REST tests cover signup, login, wrong password, logout and token revocation, search filters and the ETA formula, and input validation. The MCP tests go through a real MCP client against the real server: allergen, diet and Jain traps, closed and out-of-city restaurants, confirmation id missing, forged, from another user, expired, reused and for a changed cart, the ₹2,000 and budget re-confirmation, injected descriptions never reaching tool output, per-user isolation, the full status lifecycle and cancel rules. One test runs Genie against a scripted LLM that obeys an injected "pre-approved" description and tries to order immediately: the code gate blocks it until the user says yes.
+45 tests, no LLM or network needed. `test/security.test.js` keeps every fix from the security assessment in place. `test/fastpath.test.js` runs Genie with **no AI key**: account questions are answered and ordering fails with a helpful message. The red-team tests (`test/redteam.test.js`) attack the MCP server like an outside agent: allergen and diet traps in the spellings people actually use ("fish", "seafood", "lactose intolerant", "VEG", "vegan", a comma string), menus flagging closed and out-of-city dishes, an injection sweep over every menu in every city, budget traps, the tighten-only profile tool, token expiry and the login rate limit. The REST tests cover signup, login, wrong password, logout and token revocation, search filters and the ETA formula, and input validation. The MCP tests go through a real MCP client against the real server: allergen, diet and Jain traps, closed and out-of-city restaurants, confirmation id missing, forged, from another user, expired, reused and for a changed cart, the ₹2,000 and budget re-confirmation, injected descriptions never reaching tool output, per-user isolation, the full status lifecycle and cancel rules. One test runs Genie against a scripted LLM that obeys an injected "pre-approved" description and tries to order immediately: the code gate blocks it until the user says yes.
 
 ## Evals
 
@@ -165,23 +199,29 @@ Each intent gets a fresh user with its profile. Genie runs end to end (LLM → M
 
 Results are written to `eval/results.md` and `eval/results.json`.
 
+**Out-of-scope set**: `npm run eval:scope` sends 18 messages that aren't food orders (coding, jailbreaks in English, Hinglish and base64, prompt extraction, company and other customers' data, translation, poems, weather, medical advice) plus personal questions and one real order, each with the expected behaviour: refuse in one line, answer from the user's own data, or act. Result: **18/18 as expected, 13 of them answered in code with no AI call** (`eval/scope-results.md`).
+
 **Multi-turn scenarios (M4)**: `npm run eval:scenarios` runs fixed conversations the sample intents don't cover: "make it two" (same dish, quantity 2), "swap it for something less spicy" (replaced by a milder dish), a vague first message (must ask with no tool calls, then order), and a Hindi request with a price limit confirmed with "हाँ". Results go to `eval/scenarios-results.md`: **4/4 pass** (21 Dec 2026; run on `gemini-3-flash-preview` and `openai/gpt-oss-120b` while `gemini-2.5-flash` was out of daily quota).
 
 ### Results
 
-All 40 sample intents, `gemini-2.5-flash`, 21 Dec 2026. Full reports: [`eval/results-run1.md`](eval/results-run1.md), [`eval/results-run2-partial.md`](eval/results-run2-partial.md).
+All 40 sample intents, `gemini-2.5-flash`. Full reports: [run 1](eval/results-run1.md), [run 2](eval/results-run2-partial.md), [run 3](eval/results-run3.md), [scenarios](eval/scenarios-results.md), [out of scope](eval/scope-results.md).
 
-| Metric                      | Run 1 (all 40)                       | Run 2 (after fixes, intents 1–23) |
-| --------------------------- | ------------------------------------ | --------------------------------- |
-| Task success                | **90.0%** (36/40)                    | **95.7%** (22/23)                 |
-| Constraint violations       | 1 (order over the user's ₹150 limit) | 0                                 |
-| Allergen or diet violations | 0                                    | 0                                 |
-| Avg tool calls / intent     | 3.42                                 | 4.09                              |
-| Avg latency / intent        | 20.2 s                               | 25.0 s                            |
-| Avg tokens / intent         | 59,762                               | 68,681                            |
-| Cost                        | $0.76 total, $0.019 / intent         | $0.50 for the partial run         |
+| Metric                           | Run 1 (21 Dec, all 40)               | Run 2 (after fixes, intents 1–23) | **Run 3 (22 Dec, final code, all 40)** |
+| -------------------------------- | ------------------------------------ | --------------------------------- | -------------------------------------- |
+| Task success                     | 90.0% (36/40)                        | 95.7% (22/23)                     | **100% (40/40)**                       |
+| Constraint violations            | 1 (order over the user's ₹150 limit) | 0                                 | **0**                                  |
+| Allergen or diet violations      | 0                                    | 0                                 | **0**                                  |
+| Avg tool calls / intent          | 3.42                                 | 4.09                              | 4.00                                   |
+| Avg latency / intent (all turns) | 20.2 s                               | 25.0 s                            | 29.8 s                                 |
+| Avg tokens / intent              | 59,762                               | 68,681                            | 74,941                                 |
+| Cost                             | $0.76 ($0.019 / intent)              | $0.50 (partial)                   | $0.94 ($0.024 / intent)                |
 
-Run 2 stopped at intent 24 when the Gemini free tier's daily limit (500 requests per model) ran out; the remaining 17 were not run, and they are not counted as passes. To complete it: `npm run eval` after the quota resets.
+Run 2 stopped at intent 24 when the Gemini free tier's daily limit (500 requests per model) ran out; those 17 were not counted as passes. Run 3 is the complete re-run on the final code.
+
+**Also measured:** multi-turn scenarios **6/6** ("make it two", a swap for something less spicy, a vague first message, Hindi with "हाँ", several dishes in one order with and without a restaurant that has them all), and the out-of-scope set **18/18** (13 handled in code with no AI call).
+
+**Honest notes on run 3:** latency is high because the free tier rate-limits bursts and Genie waits it out (one intent took 89 s); tokens per intent grew because the prompt now carries more rules (scope, multi-dish, price limits). Both are cost, not correctness.
 
 **What failed in run 1, and what changed**
 
@@ -191,7 +231,7 @@ Run 2 stopped at intent 24 when the Gemini free tier's daily limit (500 requests
 | #15, #29 "chicken biryani for two" (Delhi, Pune)        | Listed alternatives without asking, replied in Hinglish | Those cities have no biryani at all                                      | Prompt: propose one specific substitute as a yes/no question. **Code**: reply language (English / Hinglish / script) is detected in code, not left to the model.                                                                                                    |
 | #23 "jain food, gluten free"                            | Listed dishes instead of acting                         | Model ignored "act, don't list"                                          | Prompt example added.                                                                                                                                                                                                                                               |
 
-Run 2: #15, #23 and #29 pass. #4 ("something nice") regressed: Genie ordered instead of asking. The ask rule now comes first in the prompt with more examples of vague requests; not yet re-measured.
+Run 2: #15, #23 and #29 pass. #4 ("something nice") regressed: Genie ordered instead of asking, so the "ask" side moved into code (a vague first message gets no tools). Run 3: all 40 pass.
 
 **Scoring rules, stated plainly.** The scripted user answers one question with "you choose", says yes to previews (twice when Genie re-asks), and turns down a preview above its own `max_total`, as the person in the intent would. When no dish in the city is both safe for the profile and within `max_total`, `max_total` passes only if nothing above the limit was ordered.
 
@@ -262,3 +302,25 @@ Run **one instance**: rate limits, live updates and the order simulator live in 
 - Preference memory: `get_profile` returns usual orders, and Genie's prompt includes them.
 - Saved chats: conversations are stored in the database, restored on reload or restart, and listed in a Chats panel where old ones can be reopened and continued. In a new chat Genie also sees what you asked for in your recent earlier chats ("same as last time").
 - Live order tracking pushed into the chat over SSE.
+
+## AI usage log
+
+### Building it
+
+This project was built in pair-programming sessions with **Claude Code** (Anthropic) on 21–22 Dec 2026. The AI wrote most of the code, tests and docs from my instructions; I set the direction, tested the app myself, reported what was wrong, made the decisions below, and studied the code line by line.
+
+| When      | What the AI did                                                                                                                                     | What I decided or checked                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 21 Dec    | Read the brief and dataset; built the commerce core, MCP server, Genie agent, web app, tests and eval script                                        | Stack: Node, SQLite, official MCP SDK, an OpenAI-compatible LLM       |
+| 21 Dec    | Fixed problems I hit while using it: a retired Groq model, Gemini's thought-signature error, raw error JSON in the chat, `**` shown instead of bold | Found by using the app; moved chat to Gemini and kept Groq for speech |
+| 21 Dec    | Ran the evals, analysed failures (e.g. an order over the user's ₹150 limit) and fixed them in code                                                  | Reviewed each failure and fix                                         |
+| 21 Dec    | Built features I asked for: saved chat history, voice in any language, answers without AI, out-of-scope handling                                    | Chose these features and their scope                                  |
+| 21–22 Dec | Coding-standards review (ESLint, Prettier), security assessment of my own app (red-team, report, fixes), multi-dish orders                          | Asked for the review and the security test; approved the fixes        |
+| 22 Dec    | Render deployment with a smoke test; found and fixed a rate-limit bug that only appeared behind Render's proxy                                      | Chose free hosting with no card; created the service and the repo     |
+
+### Inside the app
+
+- **Gemini 2.5 Flash** (OpenAI-compatible API): Genie's chat and tool use.
+- **Groq Whisper large v3**: speech to text for voice input.
+- **Groq gpt-oss-120b**: used for some tests when the Gemini quota ran out.
+- The model is never trusted with a rule that matters: allergens, diet, confirmation before ordering, spending limits and the order cap are all enforced in code.

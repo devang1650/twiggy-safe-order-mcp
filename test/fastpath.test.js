@@ -96,3 +96,44 @@ test('list_orders periods use the Indian calendar day', () => {
   }
   assert.throws(() => commerce.orderSummary(user, 'decade'), /period must be/);
 });
+
+test('G2 + time of day: the greeting offers the usual, or dishes that suit the hour, with no AI call', () => {
+  const realNow = Date.now;
+  const at = (istHour) => {
+    const d = new Date(realNow());
+    d.setUTCHours(istHour - 5, 30, 0, 0); // hh:30 IST
+    return d.getTime();
+  };
+  try {
+    Date.now = () => at(20);
+    const usual = genie.greeting(user); // this user has past orders: D0001 x3
+    assert.match(usual.text, /Good evening!.*Your usual \*\*Mysore Masala Dosa\*\*/);
+    assert.equal(usual.offer.dish_id, 'D0001');
+
+    const fresh = commerce.createUser({
+      email: 'g@p.t',
+      password: 'Tw1ggy-pass',
+      name: 'Kiran R',
+      diet: 'veg',
+      allergens: ['peanut'],
+      city: 'Bengaluru',
+    });
+    Date.now = () => at(17); // snacks: street food and desserts
+    const snack = genie.greeting(fresh);
+    assert.match(snack.text, /^Hey Kiran 👋 Good evening! It's snacks time/);
+    assert.equal(snack.offer, null);
+    assert.doesNotMatch(snack.text, /Peanut Chikki/, 'never suggests an allergen');
+    Date.now = () => at(8);
+    assert.match(genie.greeting(fresh).text, /breakfast time.*(Idli|Dosa|Upma|Salad|Khichdi)/);
+    Date.now = () => at(1);
+    assert.match(genie.greeting(fresh).text, /Up late! It's late\./);
+
+    // Shown once per new chat and stored, so a reload shows the same words the AI is told about.
+    genie.reset(fresh.id);
+    const first = genie.history(fresh.id).items[0].text;
+    Date.now = () => at(13);
+    assert.equal(genie.history(fresh.id).items[0].text, first);
+  } finally {
+    Date.now = realNow;
+  }
+});

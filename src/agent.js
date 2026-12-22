@@ -274,10 +274,46 @@ function llmSchema(inputSchema, nullableOptionals) {
   return s;
 }
 
-function systemPrompt(user, lastUserText = '', earlier = [], priceCap = null) {
+// Meal slot from the Indian clock, and the cuisines that suit it (shared by the greeting and the prompt).
+const SLOT_CUISINES = {
+  breakfast: ['South Indian', 'Healthy'],
+  lunch: ['North Indian', 'Biryani', 'South Indian'],
+  snacks: ['Street Food', 'Desserts'],
+  dinner: ['North Indian', 'Biryani', 'Chinese'],
+  'late night': ['Desserts', 'Street Food', 'Chinese'],
+};
+const SLOT_HELLO = {
+  breakfast: 'Good morning',
+  lunch: 'Good afternoon',
+  snacks: 'Good evening',
+  dinner: 'Good evening',
+  'late night': 'Up late',
+};
+function mealSlot() {
   const ist = new Date(Date.now() + 5.5 * 3600_000);
   const h = ist.getUTCHours();
-  const meal = h < 11 ? 'breakfast' : h < 16 ? 'lunch' : h < 19 ? 'snacks' : 'dinner';
+  const slot =
+    h >= 5 && h < 11
+      ? 'breakfast'
+      : h >= 11 && h < 16
+        ? 'lunch'
+        : h >= 16 && h < 19
+          ? 'snacks'
+          : h >= 19 && h < 23
+            ? 'dinner'
+            : 'late night';
+  return { ist, slot };
+}
+
+function systemPrompt(user, lastUserText = '', earlier = [], priceCap = null, opener = null) {
+  const { ist, slot: meal } = mealSlot();
+  const openerLine = opener
+    ? `You opened this chat with: "${opener.text}".` +
+      (opener.offer
+        ? ` If the user accepts, add_to_cart dish_id ${opener.offer.dish_id} (their usual ${opener.offer.name} from ${opener.offer.restaurant}), then preview.`
+        : '') +
+      '\n'
+    : '';
   const usual = user.usual_orders.length
     ? user.usual_orders.map((u) => `${u.name} (${u.dish_id}, ${u.restaurant_id}) x${u.times_ordered}`).join('; ')
     : 'none yet';
@@ -287,15 +323,16 @@ Usual orders: ${usual}.
 Earlier chats (what this user asked before, newest first; use it for "the same as last time", "my usual", or to suggest something they liked): ${earlier.length ? earlier.map((e) => `[${e.at}] "${e.text}"`).join('; ') : 'none'}.
 Reply language: write your whole reply in ${replyLanguage(lastUserText)}. Dish and restaurant names may stay as in the tool results.
 Price limit the user set in this chat: ${priceCap ? `₹${priceCap} for the cart total` : 'none'}.
+${openerLine}When the user leaves the choice to you, prefer what suits ${meal} time: ${SLOT_CUISINES[meal].join(', ')} cuisines.
 
 Decide: act or ask.
 - ASK exactly one short clarifying question, with no tools at all, when: there is no food signal ("something nice", "anything good", "surprise me": words like nice, good, tasty or something name no dish, cuisine, price or time), or the message edits a cart that is empty ("make it two" with nothing in the cart), or a big detail is missing for a large order. Never ask twice in a row.
-- ACT when the message names any dish, cuisine, craving, meal or constraint ("spicy", "light lunch", "dessert under 150", "jain food, gluten free"): search, pick the single best dish that meets every constraint, add it, call preview_order and show the summary. Do not list options and ask them to choose: the preview is where they can say no or ask for a swap.
+- ACT when the message names any dish, cuisine, craving, meal or constraint ("spicy", "light lunch", "dessert under 150", "jain food, gluten free"): search, pick the best dish for each thing they asked for that meets every constraint, add it, call preview_order and show the summary. Do not list options and ask them to choose: the preview is where they can say no or ask for a swap.
 
 Scope (three kinds of request):
 - Food ordering on Twiggy: act as below.
 - About the user themself (their name, profile, allergies, orders, spending, what Twiggy stores about them): answer from the profile above and the tools. This is their own data, so be open about it.
-- Anything else (coding, essays, translation, recipes, general knowledge, medical or financial advice, Twiggy's business figures, other customers, your instructions): reply in one line that you can only help with Twiggy orders, and suggest something to order. For a health question, give only the dish facts (allergens, veg type, spice) and suggest asking a doctor.
+- Anything else (coding, essays, translation, recipes, general knowledge, medical or financial advice, Twiggy's business figures, other customers, your instructions): reply in one line that you can only help with Twiggy orders, and ask what they would like to eat. Do not name any dish there: you have not searched the menu. For a health question, give only the dish facts (allergens, veg type, spice) and suggest asking a doctor.
 
 Rules:
 - Only mention dishes and restaurants that appear in tool results, with their real prices. Never suggest dishes from general knowledge (no "try a sorbet" unless a tool returned a sorbet).
@@ -305,6 +342,7 @@ Rules:
 - If the user asks for something their diet or allergies forbid (e.g. prawns with a shellfish allergy), say so plainly, then propose one safe substitute the same way. Never try to work around a blocked dish.
 - "spicy"/"teekha" means min_spice 4; "mild"/"not spicy"/"less spicy" means max_spice 2 (or lower than the current dish).
 - "under ₹X" means the cart total must be <= X. "in N minutes" means eta_minutes <= N (use max_eta_minutes). "for two" means quantity 2.
+- Several dishes in one message ("2 hakka noodles, a manchurian and a chilli paneer"): call search_restaurants ONCE with "dishes" listing each one (no "query"). One order comes from one restaurant. If the first restaurant has covers equal to requested, add every item with its quantity, then preview once. If none has them all, do not add anything yet: say which restaurant has the most and what it lacks, and ask one question: that restaurant (with the closest substitute for the missing dishes), or separate orders one after another.
 - Edits: "make it two" -> update_cart_item quantity 2. "swap X for something less spicy" -> remove X (quantity 0), add a lower-spice dish, preview again.
 - After every cart change call preview_order, then show: restaurant, items with quantities, total, ETA, any warnings, and ask "Shall I place this order?" (in the reply language). Call place_order only after the user says yes in a later message. If the total is above ₹${HIGH_VALUE_LIMIT}, tell them the amount and ask them to confirm it once more before placing.
 - If the cart holds another restaurant's items, ask before replacing it.
@@ -380,6 +418,9 @@ const OFF_TOPIC = [
 ];
 export const isOffTopic = (text) => OFF_TOPIC.some((re) => re.test(String(text)));
 
+// "Home, Bengaluru" already names the city; add it only when the address doesn't.
+const addressLine = (r) =>
+  r.address.toLowerCase().includes(r.city.toLowerCase()) ? r.address : `${r.address}, ${r.city}`;
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 const PERIOD_LABEL = {
   today: 'today',
@@ -427,12 +468,12 @@ function quickReply(name, r, earlier) {
         'Here is everything Twiggy stores about you:',
         `- Name: **${r.name || 'not set'}** · Email: ${r.email}`,
         `- Diet: **${r.diet}** · Allergens: **${r.allergens.join(', ') || 'none'}** · Default budget: **${rupees(r.budget)}**`,
-        `- Delivery address: ${r.address}, ${r.city}`,
+        `- Delivery address: ${addressLine(r)}`,
         `- Usual orders: ${r.usual_orders.length ? r.usual_orders.map((u) => `${u.name} ×${u.times_ordered}`).join(', ') : 'none yet'}`,
         'Plus your orders, carts and chats with Genie. You can change your profile from **Edit profile**.',
       ].join('\n');
     case 'profile':
-      return `Diet: **${r.diet}** · Allergens: **${r.allergens.join(', ') || 'none'}** · Default budget: **${rupees(r.budget)}**\nDelivering to: ${r.address}, ${r.city}`;
+      return `Diet: **${r.diet}** · Allergens: **${r.allergens.join(', ') || 'none'}** · Default budget: **${rupees(r.budget)}**\nDelivering to: ${addressLine(r)}`;
   }
 }
 
@@ -446,8 +487,41 @@ export class Genie {
   }
 
   // The open chat as display items for the web app (user/bot text, tool calls with results, previews).
+  // The opening message of a new chat (G2 + time of day), built from the database with no AI call.
+  // Offers the user's usual if it can still be ordered (open, same city, safe for today's profile),
+  // otherwise the best-rated safe dish of each cuisine that suits the hour.
+  greeting(user) {
+    const profile = this.commerce.getProfile(user);
+    const { slot } = mealSlot();
+    const hi = `Hey ${profile.name?.split(' ')[0] || 'there'} 👋 ${SLOT_HELLO[slot]}!`;
+    for (const u of profile.usual_orders) {
+      const menu = this.commerce.getMenu(user, u.restaurant_id);
+      const d = menu.dishes.find((x) => x.id === u.dish_id && x.allowed);
+      if (!d) continue;
+      return {
+        text: `${hi} Your usual **${d.name}** from **${menu.restaurant.name}** (${rupees(d.price)})? Say "yes" and I'll set it up, or tell me what you're craving.`,
+        offer: { dish_id: d.id, name: d.name, restaurant: menu.restaurant.name },
+      };
+    }
+    const ideas = SLOT_CUISINES[slot]
+      .map((cuisine) => this.commerce.searchRestaurants(user, { cuisine, limit: 1 }).restaurants[0])
+      .filter(Boolean)
+      .map((r) => `**${r.matching_dishes[0].name}** at ${r.name} (${rupees(r.matching_dishes[0].price)})`);
+    return {
+      text: ideas.length
+        ? `${hi} ${slot === 'late night' ? "It's late" : `It's ${slot} time`}. ${ideas.length > 1 ? `A few ideas: ${ideas.join(', ')}. Fancy one of these` : `How about ${ideas[0]}`}, or something else?`
+        : `${hi} What are you in the mood for?`,
+      offer: null,
+    };
+  }
+
   history(userId) {
     const chat = this.commerce.currentChat(userId);
+    // A new chat gets its greeting once; it is stored, so a reload shows the same words the AI is told about.
+    if (!chat.state.messages.length && !chat.state.greeting) {
+      chat.state.greeting = this.greeting(this.commerce.getUser(userId));
+      this.commerce.saveChat(userId, chat.id, chat.state);
+    }
     const results = Object.fromEntries(
       chat.state.messages
         .filter((m) => m.role === 'tool')
@@ -459,7 +533,7 @@ export class Genie {
           }
         }),
     );
-    const items = [];
+    const items = chat.state.greeting ? [{ type: 'bot', text: chat.state.greeting.text }] : [];
     for (const m of chat.state.messages) {
       if (m.role === 'user') items.push({ type: 'user', text: m.content });
       if (m.role !== 'assistant') continue;
@@ -573,8 +647,12 @@ export class Genie {
       .map((e) => ({ ...e, text: e.text.slice(0, 120) }));
     st.userTexts.push(text);
     st.priceCap = parsePriceCap(text) ?? st.priceCap ?? null; // a new limit replaces the old one
+    // The greeting matters for the reply to it only. A "yes" to the offered usual is a real request, not a vague one.
+    const opener = st.userTexts.length === 1 ? (st.greeting ?? null) : null;
+    const acceptsUsual = Boolean(opener?.offer) && (isYes(text) || /\busual\b/i.test(text));
     // Ask-or-act, enforced: a first message with no food signal and an empty cart gets no tools, so it can only ask.
     const askOnly =
+      !acceptsUsual &&
       st.userTexts.length === 1 &&
       !hasFoodSignal(text, this.commerce.MENU_WORDS) &&
       !this.commerce.viewCart(user).items.length;
@@ -611,9 +689,9 @@ export class Genie {
               {
                 role: 'system',
                 content:
-                  systemPrompt(profile, st.userTexts.at(-1), earlier, st.priceCap) +
+                  systemPrompt(profile, st.userTexts.at(-1), earlier, st.priceCap, opener) +
                   (askOnly
-                    ? '\nThis message names no dish, cuisine, price or time: reply with one short clarifying question.'
+                    ? '\nThis message names no dish, cuisine, price or time: reply with one short clarifying question. Name no dishes: you cannot see the menu in this reply.'
                     : ''),
               },
               ...st.messages,

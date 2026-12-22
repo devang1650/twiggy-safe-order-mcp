@@ -8,6 +8,14 @@ import { AppError } from './commerce.js';
 export const INPUTS = {
   search_restaurants: {
     query: z.string().optional().describe('Dish, cuisine or restaurant name words, e.g. "paneer biryani"'),
+    dishes: z
+      .array(z.string().min(1).max(60))
+      .min(2)
+      .max(6)
+      .optional()
+      .describe(
+        'Several dishes the user wants in ONE order, e.g. ["veg hakka noodles", "veg manchurian"]. Ranks restaurants by how many they have (covers / missing).',
+      ),
     cuisine: z
       .enum(['South Indian', 'Chinese', 'Street Food', 'Healthy', 'North Indian', 'Seafood', 'Biryani', 'Desserts'])
       .optional(),
@@ -48,6 +56,7 @@ const Dish = z.object({
   rating: z.number(),
   allowed: z.boolean().describe("false if it breaks the user's diet or allergens"),
   blocked_reason: z.string().optional(),
+  for: z.string().optional().describe('In a multi-dish search: which requested dish this matches'),
 });
 const Restaurant = z.object({
   id: z.string(),
@@ -182,7 +191,15 @@ export function buildMcpServer(commerce, user) {
         city: z.string(),
         applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()) }),
         dishes_hidden_for_diet_or_allergy: z.number(),
-        restaurants: z.array(Restaurant.extend({ eta_minutes: z.number(), matching_dishes: z.array(Dish) })),
+        requested: z.number().optional().describe('Multi-dish search: how many dishes were asked for'),
+        restaurants: z.array(
+          Restaurant.extend({
+            eta_minutes: z.number(),
+            matching_dishes: z.array(Dish),
+            covers: z.number().optional().describe('Multi-dish search: how many of the requested dishes it has'),
+            missing: z.array(z.string()).optional().describe('Multi-dish search: requested dishes it does not have'),
+          }),
+        ),
         alternatives: z
           .array(Dish.extend({ restaurant_id: z.string(), restaurant_name: z.string() }))
           .optional()

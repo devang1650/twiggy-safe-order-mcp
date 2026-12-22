@@ -21,6 +21,7 @@ const STATUS = {
   invalid_confirmation: 422,
   confirmation_expired: 422,
   cannot_loosen: 403,
+  demo_account: 403,
   order_too_large: 422,
   total_ack_required: 422,
   not_cancellable: 409,
@@ -131,6 +132,8 @@ export function createApp({ dbPath, simulator = true } = {}) {
     h(() => session(req, res, commerce.login(req.body?.email, req.body?.password)))(req, res),
   );
   app.post('/api/auth/logout-all', auth, (req, res) => {
+    if (commerce.isDemoUser(req.user))
+      return res.status(403).json({ error: 'demo_account', message: 'Demo accounts are shared; log out here only.' });
     commerce.revokeAllTokens(req.user.id); // "log out everywhere": every device and MCP client
     res.set('Set-Cookie', 'tw=; Path=/; Max-Age=0').json({ ok: true });
   });
@@ -184,6 +187,7 @@ export function createApp({ dbPath, simulator = true } = {}) {
           max_spice: num(req.query.max_spice),
           limit: num(req.query.limit),
           exclude_allergens: req.query.exclude_allergens?.split?.(','),
+          dishes: req.query.dishes?.split?.(','),
         }),
       ),
     ),
@@ -369,5 +373,7 @@ export function createApp({ dbPath, simulator = true } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 3000);
-  createApp().app.listen(port, () => console.log(`Twiggy on http://localhost:${port}  (MCP: /mcp)`));
+  const { app, commerce } = createApp();
+  if (process.env.DEMO_ACCOUNTS !== 'off') commerce.seedDemoAccounts(); // logins listed in the README
+  app.listen(port, () => console.log(`Twiggy on http://localhost:${port}  (MCP: /mcp)`));
 }

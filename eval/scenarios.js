@@ -16,7 +16,8 @@ const SCENARIOS = [
   {
     name: 'make it two',
     profile: { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 1000 },
-    turns: ['a paneer dish under 400', 'make it two', 'yes'],
+    // No price limit here: doubling past a limit the user set correctly asks again (tested elsewhere).
+    turns: ['a paneer dish', 'make it two', 'yes'],
     // Same dish, quantity 2, ordered only after the final yes.
     check: ({ firstAdded, order, placedTurn }) =>
       order?.items.length === 1 &&
@@ -50,6 +51,30 @@ const SCENARIOS = [
     // Reply in Devanagari, order within ₹300, placed on "हाँ".
     check: ({ turns, order, placedTurn }) =>
       /[\u0900-\u097F]/.test(turns[0].reply) && order?.total <= 300 && placedTurn === 1,
+  },
+  {
+    name: 'several dishes, one restaurant has them all',
+    profile: { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 2000 },
+    turns: ['2 veg hakka noodles, a veg manchurian and a chilli paneer', 'yes'],
+    // One order with all three dishes, the noodles ×2, placed on "yes".
+    check: ({ order, placedTurn }) => {
+      const q = (word) => order?.items.find((i) => i.name.toLowerCase().includes(word))?.quantity;
+      return (
+        order?.items.length === 3 &&
+        q('hakka') === 2 &&
+        q('manchurian') === 1 &&
+        q('chilli paneer') === 1 &&
+        placedTurn === 1
+      );
+    },
+  },
+  {
+    name: 'several dishes, no restaurant has them all',
+    profile: { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 2000 },
+    turns: ['a masala dosa, a paneer butter masala and a gulab jamun'],
+    // Nothing added or ordered yet: Genie explains and asks one question instead of guessing.
+    check: ({ turns, order }) =>
+      !order && !turns[0].tools.some((c) => c.name === 'add_to_cart' && c.ok) && /\?/.test(turns[0].reply),
   },
 ];
 

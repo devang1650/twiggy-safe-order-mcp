@@ -13,7 +13,8 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "eval:scenarios": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning eval/scenarios.js",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "node scripts/smoke.js",
+    "eval:scope": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning eval/scope.js"
   },
   "license": "MIT",
   "dependencies": {
