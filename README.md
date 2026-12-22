@@ -222,7 +222,7 @@ Anything that would change something ("order it again", "cancel", "add", "make i
 
 ### Render (blueprint included)
 
-`render.yaml` describes the whole service: Node 24, Singapore region, `npm ci` / `npm start`, health check on `/healthz`, and a 1 GB disk for the database.
+`render.yaml` describes the whole service: Node 24, Singapore region, `npm ci` / `npm start`, and a health check on `/healthz`. It uses the free plan, so no payment card is needed.
 
 1. Push this repo to GitHub.
 2. In Render: **New → Blueprint**, pick the repo.
@@ -237,7 +237,11 @@ npm run smoke -- https://<your-app>.onrender.com --ai    # also one real Genie o
 
 The smoke test does what an outside agent does: gets a token from `/api/eval/token`, connects a real MCP client, tries a forbidden dish, reads an injected restaurant, then places an order with a confirmation id (and checks that a forged or reused id is refused). It creates one test account and one order on the target.
 
-**Plan:** the blueprint uses the paid Starter plan because the free plan sleeps after 15 minutes idle (the next request waits while it wakes) and loses the database on every restart. To use the free plan anyway, set `plan: free` in `render.yaml` and delete the `disk` block and the `DB_PATH` variable.
+**What the free plan means here:**
+
+- The app sleeps after 15 minutes without traffic, and the next request waits about a minute while it wakes. To keep it awake for a demo or grading, have a free uptime monitor request `/healthz` every 10 minutes.
+- The database starts fresh after every restart or redeploy, so accounts, chats and orders are lost. Test tokens still work: `/api/eval/token` creates a new user each time.
+- To keep data, switch to `plan: starter` with a `disk` mounted at `/var/data` and `DB_PATH=/var/data/twiggy.db`.
 
 ### Anywhere else
 
